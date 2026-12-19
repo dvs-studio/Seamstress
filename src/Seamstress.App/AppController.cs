@@ -61,6 +61,7 @@ public partial class AppController : INotifyPropertyChanged
         _editor.InsetWidth = Imperial ? 3.175f : PatternEditor.DefaultInsetWidth;
         _editor.MirrorNewPieces = _settings.MirrorNewPieces;
         _simulation = new SimulationController(_workspace, () => _avatar);
+        _simulation.Stopped += OnSimulationStopped;
         _simulation.SetPinchSymmetry(PinchMirrorAxes);
         // The OpenGL compute solver handles the no-self-collision case by default and leaves cloth-to-cloth contact
         // on the CPU. Set SEAMSTRESS_GPU=1 to also let it try contacts (experimental) or SEAMSTRESS_GPU=0 to disable it.
@@ -629,13 +630,16 @@ public partial class AppController : INotifyPropertyChanged
             {
                 foreach (var point in json.RootElement.EnumerateArray())
                 {
-                    if (point.ValueKind != JsonValueKind.Array || point.GetArrayLength() < 3)
+                    if (point.ValueKind != JsonValueKind.Array || point.GetArrayLength() < 3
+                        || point[0].ValueKind != JsonValueKind.Number
+                        || point[1].ValueKind != JsonValueKind.Number
+                        || point[2].ValueKind != JsonValueKind.Number)
                         continue;
                     points.Add(new Vector3(point[0].GetSingle(), point[1].GetSingle(), point[2].GetSingle()));
                 }
             }
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException)
         {
             return;
         }
@@ -932,11 +936,7 @@ public partial class AppController : INotifyPropertyChanged
         }
 
         if (!_simulation.IsRunning)
-        {
-            _pinchStartedSimulation = false;
-            _pinchStopFrame = -1;
             return;
-        }
         if (_pinchStartedSimulation && !_pinching && _pinchStopFrame >= 0 && _simulation.Frame >= _pinchStopFrame)
         {
             // The cloth has had a moment to settle after the pinch that started this run.
@@ -1147,7 +1147,6 @@ public partial class AppController : INotifyPropertyChanged
     }
 
     public void Ungroup(string groupId) => _workspace.Ungroup(groupId);
-    public void MoveToGroup(string id, string groupId) => _workspace.MoveToGroup(id, string.IsNullOrEmpty(groupId) ? null : groupId);
     /// <summary>Moves a layer, and the rest of the selected pieces when it is one of them.</summary>
     public void MoveLayer(string id, string garmentId, string groupId, string beforeId) => _workspace.MoveLayers(
         _workspace.LayersToMove(id), string.IsNullOrEmpty(garmentId) ? null : garmentId,
@@ -1211,7 +1210,6 @@ public partial class AppController : INotifyPropertyChanged
     public void SetSimulationValue(string key, double value) => _workspace.SetSimulationValue(key, (float)value);
     public void SetMaterialValue(string key, double value) => _workspace.SetMaterialValue(key, (float)value);
     public void SetMaterialColor(string color) => _workspace.SetMaterialColor(color.Length > 7 ? "#" + color[^6..] : color);
-    public void SetMaterialTexture(string fileUrl) => _workspace.SetMaterialTexture(string.IsNullOrEmpty(fileUrl) ? null : LocalPath(fileUrl));
     public void SetMaterialMap(string kind, string fileUrl) => _workspace.SetMaterialMap(kind, string.IsNullOrEmpty(fileUrl) ? null : LocalPath(fileUrl));
     public void RenameMaterial(string name) => _workspace.RenameMaterial(name);
     public void NewMaterial() => _workspace.NewMaterialForSelection();
@@ -1257,21 +1255,21 @@ public partial class AppController : INotifyPropertyChanged
 
     private void StopSimulation()
     {
+        string? error = _simulation.Stop();
+        if (error != null)
+            Fail(Lang.T("The simulation stopped because of an error."), new Exception(error));
+    }
+
+    private void OnSimulationStopped()
+    {
         _pinching = false;
         _pinchStartedSimulation = false;
         _pinchStopFrame = -1;
-        string? error = _simulation.Stop();
         SimInfo = "";
         Notify(nameof(Simulating));
-        if (error != null)
-        {
-            Fail(Lang.T("The simulation stopped because of an error."), new Exception(error));
-        }
-        else
-        {
-            StatusText = Lang.T("Simulation stopped.");
-            AppLog.Write("Simulation stopped.");
-        }
+        Notify(nameof(CanUndo));
+        StatusText = Lang.T("Simulation stopped.");
+        AppLog.Write("Simulation stopped.");
     }
 
     public void ResetArrangement()
@@ -1285,7 +1283,9 @@ public partial class AppController : INotifyPropertyChanged
     // ---------------------------------------------------------------- files
 
     internal static string LocalPath(string urlOrPath)
-        => urlOrPath.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? new Uri(urlOrPath).LocalPath : urlOrPath;
+        => urlOrPath.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+           && Uri.TryCreate(urlOrPath, UriKind.Absolute, out var uri) && uri.IsFile
+            ? uri.LocalPath : urlOrPath;
 
     public void NewDocument()
     {
@@ -1398,7 +1398,7 @@ public partial class AppController : INotifyPropertyChanged
             AppLog.Write($"Exported {scene.Meshes.Count} garment(s), {faces} faces to {path}");
             return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
         {
             Fail(Lang.T("Export failed."), e);
             return false;
@@ -1467,7 +1467,6 @@ public partial class AppController : INotifyPropertyChanged
                 launched = LaunchMakeHuman() ? " " + Lang.T("MakeHuman is starting.") : "";
             StatusText = Lang.F("Sent “{0}” to MakeHuman ({1:N0} vertices): {2}.", name, result.VertexCount, result.Folder) + launched;
             AppLog.Write($"Sent “{name}” to MakeHuman ({string.Join(", ", garments.Select(g => g.Name))}; z_depth {zDepth}; {result.VertexCount} vertices): {result.Folder}");
-            LastMakeHumanFolder = result.Folder;
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -1476,8 +1475,6 @@ public partial class AppController : INotifyPropertyChanged
             return false;
         }
     }
-
-    public string LastMakeHumanFolder { get; private set; } = "";
 
     private bool LaunchMakeHuman()
     {
@@ -1700,6 +1697,8 @@ public partial class AppController : INotifyPropertyChanged
         _settings.Author = author.Trim();
         _settings.MakeHumanLicense = string.IsNullOrWhiteSpace(license) ? "CC0" : license.Trim();
         _settings.Units = units == "imperial" ? "imperial" : "metric";
+        _editor.InsetWidth = Imperial ? 3.175f : PatternEditor.DefaultInsetWidth;
+        _editor.LengthStep = Imperial ? 0.635f : 1f;
         // A value equal to the default is stored as "default", so it follows the units if they change later.
         double standard = AppSettings.DefaultGridStep(_settings.Units == "imperial");
         double Chosen(double cm) => !(cm > 0) || Math.Abs(cm - standard) < 0.01 ? 0 : Math.Clamp(cm, 0.1, 1000);
@@ -1771,18 +1770,7 @@ public partial class AppController : INotifyPropertyChanged
     public string LogsFolder => AppLog.Folder;
 
     /// <summary>Shows the logs folder in the system's file manager.</summary>
-    public void OpenLogsFolder()
-    {
-        try
-        {
-            Directory.CreateDirectory(AppLog.Folder);
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(AppLog.Folder) { UseShellExecute = true });
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
-        {
-            Fail(Lang.T("Could not open the logs folder."), e);
-        }
-    }
+    public void OpenLogsFolder() => OpenFolder(AppLog.Folder, Lang.T("Could not open the logs folder."));
 
     /// <summary>Called when the window closes.</summary>
     public void Shutdown()

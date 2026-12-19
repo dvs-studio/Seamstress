@@ -27,8 +27,8 @@ AppDialog {
     Connections {
         target: App
         enabled: root.visible
-        function onViewportRevisionChanged() { root.refresh() }
-        function onSelectionRevisionChanged() { root.refresh() }
+        function onViewportRevisionChanged() { if (!App.simulating) root.refresh() }
+        function onSelectionRevisionChanged() { if (!App.simulating) root.refresh() }
     }
 
     component ShapeRow: RowLayout {

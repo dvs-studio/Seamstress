@@ -1,59 +1,41 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 
 namespace Seamstress.Core.IO;
 
-/// <summary>Minimal PNG encoder (8-bit RGB), used for generated textures such as the UV checker.</summary>
+/// <summary>Minimal PNG encoder, used for generated textures such as the UV checker and WebP previews.</summary>
 public static class PngWriter
 {
     public static void WriteRgb(string path, int width, int height, byte[] rgb)
-    {
-        if (rgb.Length != width * height * 3)
-            throw new ArgumentException("Pixel buffer does not match the image size.");
-        using var file = File.Create(path);
-        file.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
-
-        var header = new byte[13];
-        WriteBigEndian(header, 0, (uint)width);
-        WriteBigEndian(header, 4, (uint)height);
-        header[8] = 8;  // bits per channel
-        header[9] = 2;  // colour type: RGB
-        WriteChunk(file, "IHDR", header);
-
-        using var data = new MemoryStream();
-        using (var zlib = new ZLibStream(data, CompressionLevel.Optimal, leaveOpen: true))
-        {
-            for (int y = 0; y < height; y++)
-            {
-                zlib.WriteByte(0); // filter type: none
-                zlib.Write(rgb, y * width * 3, width * 3);
-            }
-        }
-        WriteChunk(file, "IDAT", data.ToArray());
-        WriteChunk(file, "IEND", Array.Empty<byte>());
-    }
+        => Write(path, width, height, rgb, channels: 3, colorType: 2, CompressionLevel.Optimal);
 
     /// <summary>Writes straight-alpha RGBA pixels as an 8-bit RGBA PNG.</summary>
     public static void WriteRgba(string path, int width, int height, byte[] rgba)
+        => Write(path, width, height, rgba, channels: 4, colorType: 6, CompressionLevel.Fastest);
+
+    private static void Write(string path, int width, int height, byte[] pixels, int channels, byte colorType,
+        CompressionLevel compression)
     {
-        if (rgba.Length != width * height * 4)
+        if (pixels.Length != width * height * channels)
             throw new ArgumentException("Pixel buffer does not match the image size.");
         using var file = File.Create(path);
-        file.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+        file.Write(ImageHeader.PngSignature);
 
         var header = new byte[13];
-        WriteBigEndian(header, 0, (uint)width);
-        WriteBigEndian(header, 4, (uint)height);
+        BinaryPrimitives.WriteUInt32BigEndian(header, (uint)width);
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), (uint)height);
         header[8] = 8;  // bits per channel
-        header[9] = 6;  // colour type: RGBA
+        header[9] = colorType;
         WriteChunk(file, "IHDR", header);
 
         using var data = new MemoryStream();
-        using (var zlib = new ZLibStream(data, CompressionLevel.Fastest, leaveOpen: true))
+        using (var zlib = new ZLibStream(data, compression, leaveOpen: true))
         {
+            int stride = width * channels;
             for (int y = 0; y < height; y++)
             {
                 zlib.WriteByte(0); // filter type: none
-                zlib.Write(rgba, y * width * 4, width * 4);
+                zlib.Write(pixels, y * stride, stride);
             }
         }
         WriteChunk(file, "IDAT", data.ToArray());
@@ -65,6 +47,8 @@ public static class PngWriter
     /// </summary>
     public static void WriteChecker(string path, int size = 1024, int cells = 16)
     {
+        if (cells <= 0 || size < cells)
+            throw new ArgumentOutOfRangeException(nameof(cells), "Checker cells must fit inside the image.");
         var rgb = new byte[size * size * 3];
         int cell = size / cells;
         for (int y = 0; y < size; y++)
@@ -88,18 +72,10 @@ public static class PngWriter
         WriteRgb(path, size, size, rgb);
     }
 
-    private static void WriteBigEndian(byte[] buffer, int offset, uint value)
-    {
-        buffer[offset] = (byte)(value >> 24);
-        buffer[offset + 1] = (byte)(value >> 16);
-        buffer[offset + 2] = (byte)(value >> 8);
-        buffer[offset + 3] = (byte)value;
-    }
-
     private static void WriteChunk(Stream stream, string type, byte[] data)
     {
         var length = new byte[4];
-        WriteBigEndian(length, 0, (uint)data.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(length, (uint)data.Length);
         stream.Write(length);
         var typed = new byte[4 + data.Length];
         for (int i = 0; i < 4; i++)
@@ -107,7 +83,7 @@ public static class PngWriter
         data.CopyTo(typed, 4);
         stream.Write(typed);
         var crc = new byte[4];
-        WriteBigEndian(crc, 0, Crc32(typed));
+        BinaryPrimitives.WriteUInt32BigEndian(crc, Crc32(typed));
         stream.Write(crc);
     }
 

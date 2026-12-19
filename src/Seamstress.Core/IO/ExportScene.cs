@@ -404,6 +404,10 @@ public sealed class ExportScene
         return (0.8f, 0.8f, 0.8f);
     }
 
+    /// <summary>Converts an sRGB component to linear; glTF and O3DE store linear colour factors.</summary>
+    public static float SrgbToLinear(float srgb)
+        => srgb <= 0.04045f ? srgb / 12.92f : MathF.Pow((srgb + 0.055f) / 1.055f, 2.4f);
+
     public static string SafeName(string name)
     {
         var chars = name.Select(c => char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_').ToArray();

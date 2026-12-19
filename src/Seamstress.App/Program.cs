@@ -199,7 +199,7 @@ public static class Program
         try
         {
             // No DRM render node means there is no GPU driver to talk to (bare VM, container, broken driver).
-            return Directory.Exists("/dev/dri") && Directory.GetFiles("/dev/dri", "renderD*").Length > 0;
+            return Directory.Exists("/dev/dri") && Directory.EnumerateFiles("/dev/dri", "renderD*").Any();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

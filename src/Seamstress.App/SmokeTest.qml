@@ -3,7 +3,6 @@ import QtQuick
 // Automated check run with "--smoke": drives the application through the same calls the mouse and menus
 // make, so a broken connection between the interface and the C# side shows up without anyone clicking.
 QtObject {
-    id: smoke
     property string folder: ""
     property int failures: 0
 

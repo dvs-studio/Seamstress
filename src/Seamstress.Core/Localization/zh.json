@@ -205,6 +205,7 @@
   "Denim": "牛仔布",
   "Detect Automatically": "自动检测",
   "Do you want to save them first?": "是否先保存？",
+  "Documentation": "文档",
   "Don't Save": "不保存",
   "Drag a point to move it, drag an edge to curve it, double-click an edge to add a point (or inside the piece to select all its points), Delete removes the selected point. Hold Shift to snap to the grid. Click an edge to see its length.": "拖动点可移动，拖动边可使其弯曲，双击边可添加点（双击版片内部可选中其所有点），按 Delete 删除所选点。按住 Shift 可吸附到网格。单击边可查看其长度。",
   "Drag a straight line across the pieces to cut them apart. Hold Shift to keep to 15° steps. Esc cancels.": "在版片上拖出一条直线将其切开。按住 Shift 以 15° 为步进。按 Esc 取消。",

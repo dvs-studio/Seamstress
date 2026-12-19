@@ -618,7 +618,6 @@ Pane {
                     Layout.fillWidth: true
                     Label { text: tr("Preset"); Layout.preferredWidth: 118; opacity: 0.85 }
                     ComboBox {
-                        id: presetBox
                         Layout.fillWidth: true
                         implicitHeight: 26
                         // Preset names are stored in English and shown translated.
@@ -698,24 +697,7 @@ Pane {
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.pickColor(root.sel.material.color) }
                     }
                 }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label { text: tr("Texture"); Layout.preferredWidth: 118; opacity: 0.85 }
-                    Label {
-                        Layout.fillWidth: true
-                        elide: Text.ElideMiddle
-                        text: root.sel.material && root.sel.material.textureName !== ""
-                            ? (root.sel.material.textureMissing ? "⚠ " + tr("missing:") + " " : "") + root.sel.material.textureName : tr("None")
-                        opacity: root.sel.material && root.sel.material.textureName !== "" ? 1 : 0.5
-                        color: root.sel.material && root.sel.material.textureMissing ? App.themeWarningText : palette.windowText
-                    }
-                    Button { text: "…"; implicitWidth: 30; implicitHeight: 24; onClicked: root.pickTexture("base") }
-                    Button {
-                        text: "✕"; implicitWidth: 26; implicitHeight: 24
-                        enabled: root.sel.material ? root.sel.material.textureName !== "" : false
-                        onClicked: App.setMaterialTexture("")
-                    }
-                }
+                TextureRow { label: tr("Texture"); kind: "base"; entry: root.sel.material ? root.sel.material.maps.base : null }
                 SliderRow { label: tr("Texture repeat"); from: 0.25; to: 20; stepSize: 0.25; decimals: 2; suffix: "×"; value: root.sel.material ? root.sel.material.repeat : 1; onEdited: (v) => App.setMaterialValue("repeat", v) }
                 TextureRow { label: tr("Normal map"); kind: "normal"; entry: root.sel.material ? root.sel.material.maps.normal : null }
                 TextureRow { label: tr("Roughness map"); kind: "roughness"; entry: root.sel.material ? root.sel.material.maps.roughness : null }

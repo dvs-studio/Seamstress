@@ -425,6 +425,7 @@ public sealed class PatternEditor
             PatternTool.Ellipse => Lang.T("Drag to draw an elliptical piece. Hold Shift for a circle."),
             PatternTool.Ruler => Lang.T("Drag to measure a distance; the ends catch on pattern points. Hold Shift to keep to 15° steps. Click to clear."),
             PatternTool.InsetBand => Lang.T("Click the edges to cut a band from, on one or more pieces. Drag inward from a chosen edge to set the width (Shift snaps). Enter applies, Esc cancels."),
+            PatternTool.InternalLine => _lineProblem ?? "",
             PatternTool.Cut => Lang.T("Drag a straight line across the pieces to cut them apart. Hold Shift to keep to 15° steps. Esc cancels."),
             PatternTool.Symmetry => Lang.T("Click a piece to select it, then Link Selected to make a mirrored linked copy. Drag the dashed axis to move the line the pieces mirror across. Edits made with the other tools stay mirrored."),
             _ => "",
@@ -556,25 +557,7 @@ public sealed class PatternEditor
         var points = EndPoints(piece, end);
         if (points.Length == 0)
             return Array.Empty<Vector2>();
-        if (points.Length == 1)
-            return points;
-        var result = new Vector2[steps + 1];
-        result[0] = points[0];
-        result[steps] = points[^1];
-        var cumulative = new float[points.Length];
-        for (int i = 1; i < points.Length; i++)
-            cumulative[i] = cumulative[i - 1] + Vector2.Distance(points[i - 1], points[i]);
-        float total = cumulative[^1];
-        int seg = 1;
-        for (int i = 1; i < steps; i++)
-        {
-            float target = total * i / steps;
-            while (seg < points.Length - 1 && cumulative[seg] < target)
-                seg++;
-            float span = cumulative[seg] - cumulative[seg - 1];
-            result[i] = Vector2.Lerp(points[seg - 1], points[seg], span > 1e-9f ? (target - cumulative[seg - 1]) / span : 0);
-        }
-        return result;
+        return points.Length == 1 ? points : Outline.Resample(points, steps);
     }
 
     private static float EndLength(PatternPiece piece, EdgeRef end)
@@ -608,36 +591,20 @@ public sealed class PatternEditor
     }
 
     private static bool EndInRect(PatternPiece piece, EdgeRef end, Vector2 lo, Vector2 hi)
-    {
-        if (!end.IsLine)
-            return EdgeInRect(piece, end.Edge, lo, hi);
-        var points = EndPoints(piece, end);
-        static bool Inside(Vector2 p, Vector2 lo, Vector2 hi)
-            => p.X >= lo.X && p.X <= hi.X && p.Y >= lo.Y && p.Y <= hi.Y;
-        for (int i = 1; i < points.Length; i++)
-        {
-            var a = points[i - 1] + piece.Origin;
-            var b = points[i] + piece.Origin;
-            if (Inside(a, lo, hi) || Inside(b, lo, hi)
-                || SegmentsCross(a, b, lo, new Vector2(hi.X, lo.Y))
-                || SegmentsCross(a, b, new Vector2(hi.X, lo.Y), hi)
-                || SegmentsCross(a, b, hi, new Vector2(lo.X, hi.Y))
-                || SegmentsCross(a, b, new Vector2(lo.X, hi.Y), lo))
-                return true;
-        }
-        return false;
-    }
+        => PolylineInRect(end.IsLine ? EndPoints(piece, end) : Outline.FlattenEdge(piece, end.Edge), piece.Origin, lo, hi);
 
     /// <summary>True when any part of an edge lies inside the axis-aligned box (world coordinates).</summary>
     private static bool EdgeInRect(PatternPiece piece, int edge, Vector2 lo, Vector2 hi)
+        => PolylineInRect(Outline.FlattenEdge(piece, edge), piece.Origin, lo, hi);
+
+    private static bool PolylineInRect(IReadOnlyList<Vector2> points, Vector2 origin, Vector2 lo, Vector2 hi)
     {
-        var points = Outline.FlattenEdge(piece, edge);
         static bool Inside(Vector2 p, Vector2 lo, Vector2 hi)
             => p.X >= lo.X && p.X <= hi.X && p.Y >= lo.Y && p.Y <= hi.Y;
         for (int i = 1; i < points.Count; i++)
         {
-            var a = points[i - 1] + piece.Origin;
-            var b = points[i] + piece.Origin;
+            var a = points[i - 1] + origin;
+            var b = points[i] + origin;
             if (Inside(a, lo, hi) || Inside(b, lo, hi)
                 || SegmentsCross(a, b, lo, new Vector2(hi.X, lo.Y))
                 || SegmentsCross(a, b, new Vector2(hi.X, lo.Y), hi)
@@ -679,12 +646,6 @@ public sealed class PatternEditor
         => a == null ? b == null
             : b != null && a.PieceId == b.PieceId
               && (a.IsLine ? b.IsLine && a.LineId == b.LineId : !b.IsLine && a.Edge == b.Edge);
-
-    private static Vector2 EdgeMiddle(PatternPiece piece, int edge)
-    {
-        var pts = Outline.SampleEdge(piece, edge, 2);
-        return pts[1] + piece.Origin;
-    }
 
     public Seam? HitSeam(Vector2 world, float tolerance)
     {

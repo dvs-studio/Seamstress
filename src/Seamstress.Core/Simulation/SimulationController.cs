@@ -29,6 +29,9 @@ public sealed class SimulationController : IDisposable
         };
     }
 
+    /// <summary>Raised after a run stops, whether from the UI or because an edit or undo ended it.</summary>
+    public event Action? Stopped;
+
     public bool IsRunning => _runner != null;
     public IReadOnlyCollection<string> SimulatedGarments => _garments;
     public int ParticleCount => _runner?.Solver.ParticleCount ?? 0;
@@ -128,6 +131,7 @@ public sealed class SimulationController : IDisposable
             _workspace.History.Commit();
             string? error = runner.Error;
             runner.Solver.Dispose();
+            Stopped?.Invoke();
             return error;
         }
         finally

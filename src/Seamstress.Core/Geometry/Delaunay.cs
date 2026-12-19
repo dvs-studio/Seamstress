@@ -21,10 +21,6 @@ public sealed class Delaunay
         _count = count;
     }
 
-    /// <summary>Triangulates the points and returns counter-clockwise triangles as index triples.</summary>
-    public static int[] Triangulate(IReadOnlyList<double> xs, IReadOnlyList<double> ys)
-        => Triangulate(xs, ys, Array.Empty<(int A, int B)>());
-
     /// <summary>
     /// Triangulates the points, then recovers each constrained edge by flipping the edges that cross it. The
     /// constraints must not cross one another and their endpoints must be in the point set.

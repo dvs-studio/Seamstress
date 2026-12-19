@@ -112,17 +112,20 @@ public static class GltfExporter
             sb.Append($"{{\"name\":{JsonSerializer.Serialize(material.Name)},\"doubleSided\":true,");
             if (material.Opacity < 0.999f || ImageAlpha.HasAlpha(material.Texture) || material.OpacityTexture != null)
                 sb.Append("\"alphaMode\":\"BLEND\",");
-            sb.Append($"\"pbrMetallicRoughness\":{{\"baseColorFactor\":[{F(Linear(r))},{F(Linear(g))},{F(Linear(b))},{F(material.Opacity)}],");
+            sb.Append($"\"pbrMetallicRoughness\":{{\"baseColorFactor\":[{F(ExportScene.SrgbToLinear(r))},{F(ExportScene.SrgbToLinear(g))},{F(ExportScene.SrgbToLinear(b))},{F(material.Opacity)}],");
             sb.Append($"\"metallicFactor\":{F(material.Metallic)},\"roughnessFactor\":{F(material.Roughness)}");
+            void AppendTextureScale()
+            {
+                if (MathF.Abs(material.Repeat - 1) <= 1e-4f)
+                    return;
+                usesTransform = true;
+                sb.Append($",\"extensions\":{{\"KHR_texture_transform\":{{\"scale\":[{F(material.Repeat)},{F(material.Repeat)}]}}}}");
+            }
             if (!string.IsNullOrEmpty(material.Texture) && File.Exists(material.Texture))
             {
                 int index = AddTexture(material.Texture);
                 sb.Append($",\"baseColorTexture\":{{\"index\":{index}");
-                if (MathF.Abs(material.Repeat - 1) > 1e-4f)
-                {
-                    usesTransform = true;
-                    sb.Append($",\"extensions\":{{\"KHR_texture_transform\":{{\"scale\":[{F(material.Repeat)},{F(material.Repeat)}]}}}}");
-                }
+                AppendTextureScale();
                 sb.Append('}');
             }
             sb.Append('}');
@@ -130,11 +133,7 @@ public static class GltfExporter
             {
                 int index = AddTexture(material.NormalTexture);
                 sb.Append($",\"normalTexture\":{{\"index\":{index}");
-                if (MathF.Abs(material.Repeat - 1) > 1e-4f)
-                {
-                    usesTransform = true;
-                    sb.Append($",\"extensions\":{{\"KHR_texture_transform\":{{\"scale\":[{F(material.Repeat)},{F(material.Repeat)}]}}}}");
-                }
+                AppendTextureScale();
                 sb.Append('}');
             }
             sb.Append('}');
@@ -191,6 +190,4 @@ public static class GltfExporter
         w.Write(buffer.ToArray());
     }
 
-    /// <summary>glTF colour factors are linear; the UI colour is sRGB.</summary>
-    private static float Linear(float srgb) => srgb <= 0.04045f ? srgb / 12.92f : MathF.Pow((srgb + 0.055f) / 1.055f, 2.4f);
 }

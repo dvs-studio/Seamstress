@@ -198,6 +198,17 @@ public sealed class Workspace
         _pinSelectionKeys.Clear();
     }
 
+    /// <summary>Selects only the given pieces after a cut, clearing point and seam selection.</summary>
+    private void SelectCreated(IEnumerable<PatternPiece> pieces)
+    {
+        SelectedPieces.Clear();
+        SelectedPoint = null;
+        SelectedSeamId = null;
+        foreach (var piece in pieces)
+            SelectedPieces.Add(piece.Id);
+        SelectionChanged?.Invoke();
+    }
+
     public void ClearSelection()
     {
         ClearSelectionState();
@@ -1466,32 +1477,15 @@ public sealed class Workspace
             var mesh = Mesher.Build(garment);
             var normals = Mesher.ComputeNormals(oldPositions, oldMesh.Triangles);
             var sampler = new SurfaceSampler(oldMesh, oldPositions, normals);
-            void Drape(PatternPiece piece, Vector2 shift, float behind)
-            {
-                if (mesh.Find(piece.Id) is not { } pieceMesh)
-                    return;
-                var drape = new float[pieceMesh.VertexCount * 3];
-                for (int i = 0; i < pieceMesh.VertexCount; i++)
-                {
-                    var (p, n) = sampler.At(pieceMesh.Points[i] + shift);
-                    p -= n * behind;
-                    drape[3 * i] = p.X;
-                    drape[3 * i + 1] = p.Y;
-                    drape[3 * i + 2] = p.Z;
-                }
-                piece.Drape = drape;
-                piece.DrapeKey = pieceMesh.Key;
-            }
-            Drape(target, Vector2.Zero, 0);
+            if (mesh.Find(target.Id) is { } targetMesh)
+                DrapeFromSampler(target, targetMesh, sampler);
             foreach (var piece in created)
-                Drape(piece, offsets[piece.Id], 0.01f);
+            {
+                if (mesh.Find(piece.Id) is { } pieceMesh)
+                    DrapeFromSampler(piece, pieceMesh, sampler, offsets[piece.Id], 0.01f);
+            }
         });
-        SelectedPieces.Clear();
-        SelectedPoint = null;
-        SelectedSeamId = null;
-        foreach (var piece in created)
-            SelectedPieces.Add(piece.Id);
-        SelectionChanged?.Invoke();
+        SelectCreated(created);
         return created;
     }
 
@@ -1556,12 +1550,7 @@ public sealed class Workspace
                 CutBands(doc, garment, chosen, width, before, created);
             }
         });
-        SelectedPieces.Clear();
-        SelectedPoint = null;
-        SelectedSeamId = null;
-        foreach (var piece in created)
-            SelectedPieces.Add(piece.Id);
-        SelectionChanged?.Invoke();
+        SelectCreated(created);
         return created;
     }
 
@@ -1675,17 +1664,25 @@ public sealed class Workspace
                 continue;
             if (!samplers.TryGetValue(from, out var sampler))
                 samplers[from] = sampler = new SurfaceSampler(old.Mesh, old.Positions, Mesher.ComputeNormals(old.Positions, old.Mesh.Triangles));
-            var drape = new float[pieceMesh.VertexCount * 3];
-            for (int i = 0; i < pieceMesh.VertexCount; i++)
-            {
-                var (p, _) = sampler.At(pieceMesh.Points[i]);
-                drape[3 * i] = p.X;
-                drape[3 * i + 1] = p.Y;
-                drape[3 * i + 2] = p.Z;
-            }
-            piece.Drape = drape;
-            piece.DrapeKey = pieceMesh.Key;
+            DrapeFromSampler(piece, pieceMesh, sampler);
         }
+    }
+
+    /// <summary>Copies the draped surface of a sampler onto a piece's mesh, optionally shifted and lifted off the surface.</summary>
+    private static void DrapeFromSampler(PatternPiece piece, PieceMesh pieceMesh, SurfaceSampler sampler,
+        Vector2 shift = default, float behind = 0f)
+    {
+        var drape = new float[pieceMesh.VertexCount * 3];
+        for (int i = 0; i < pieceMesh.VertexCount; i++)
+        {
+            var (p, n) = sampler.At(pieceMesh.Points[i] + shift);
+            p -= n * behind;
+            drape[3 * i] = p.X;
+            drape[3 * i + 1] = p.Y;
+            drape[3 * i + 2] = p.Z;
+        }
+        piece.Drape = drape;
+        piece.DrapeKey = pieceMesh.Key;
     }
 
     /// <summary>
@@ -1865,18 +1862,8 @@ public sealed class Workspace
                         var old = draped[source];
                         samplers[source] = sampler = new SurfaceSampler(old.Mesh, old.Positions, Mesher.ComputeNormals(old.Positions, old.Mesh.Triangles));
                     }
-                    if (mesh.Find(piece.Id) is not { } pieceMesh)
-                        continue;
-                    var drape = new float[pieceMesh.VertexCount * 3];
-                    for (int i = 0; i < pieceMesh.VertexCount; i++)
-                    {
-                        var (position, _) = sampler.At(pieceMesh.Points[i]);
-                        drape[3 * i] = position.X;
-                        drape[3 * i + 1] = position.Y;
-                        drape[3 * i + 2] = position.Z;
-                    }
-                    piece.Drape = drape;
-                    piece.DrapeKey = pieceMesh.Key;
+                    if (mesh.Find(piece.Id) is { } pieceMesh)
+                        DrapeFromSampler(piece, pieceMesh, sampler);
                 }
             }
 
@@ -1917,12 +1904,7 @@ public sealed class Workspace
             }
         });
 
-        SelectedPieces.Clear();
-        SelectedPoint = null;
-        SelectedSeamId = null;
-        foreach (var piece in made)
-            SelectedPieces.Add(piece.Id);
-        SelectionChanged?.Invoke();
+        SelectCreated(made);
         return new CutOutcome(made, plans.Count, null);
     }
 
@@ -2385,20 +2367,12 @@ public sealed class Workspace
                 continue;
             foreach (var link in garment.SymmetryLinks)
             {
-                bool sourceEdited = edited.Contains(link.SourceId);
-                bool mirrorEdited = edited.Contains(link.MirrorId);
-                if (!sourceEdited && !mirrorEdited)
+                if (!TryLinkedPair(garment, link, edited.Contains(link.SourceId), edited.Contains(link.MirrorId),
+                        out var authority, out var partner))
                     continue;
-                var source = garment.FindPiece(link.SourceId);
-                var mirror = garment.FindPiece(link.MirrorId);
-                if (source == null || mirror == null)
-                    continue;
-                if (mirrorEdited && !sourceEdited)
-                    MirrorPieceGeometry(mirror, source, axis);
-                else
-                    MirrorPieceGeometry(source, mirror, axis);
-                source.ClearDrape();
-                mirror.ClearDrape();
+                MirrorPieceGeometry(authority, partner, axis);
+                authority.ClearDrape();
+                partner.ClearDrape();
             }
         }
     }
@@ -2418,15 +2392,9 @@ public sealed class Workspace
                 continue;
             foreach (var link in garment.SymmetryLinks)
             {
-                bool sourceEdited = edited.Contains(link.SourceId);
-                bool mirrorEdited = edited.Contains(link.MirrorId);
-                if (!sourceEdited && !mirrorEdited)
+                if (!TryLinkedPair(garment, link, edited.Contains(link.SourceId), edited.Contains(link.MirrorId),
+                        out var authority, out var partner))
                     continue;
-                var source = garment.FindPiece(link.SourceId);
-                var mirror = garment.FindPiece(link.MirrorId);
-                if (source == null || mirror == null)
-                    continue;
-                var (authority, partner) = mirrorEdited && !sourceEdited ? (mirror, source) : (source, mirror);
                 float maxX = float.MinValue;
                 foreach (var point in authority.AllPoints())
                     maxX = MathF.Max(maxX, point.Position.X);
@@ -2434,6 +2402,25 @@ public sealed class Workspace
                     partner.Origin = new Vector2(2 * axis - authority.Origin.X - maxX, authority.Origin.Y);
             }
         }
+    }
+
+    /// <summary>
+    /// Resolves the pair of linked pieces to keep in sync. The source side wins unless only the mirror was edited.
+    /// Returns false when neither side was touched or either piece no longer exists.
+    /// </summary>
+    private static bool TryLinkedPair(Garment garment, SymmetryLink link, bool sourceEdited, bool mirrorEdited,
+        out PatternPiece authority, out PatternPiece partner)
+    {
+        authority = null!;
+        partner = null!;
+        if (!sourceEdited && !mirrorEdited)
+            return false;
+        var source = garment.FindPiece(link.SourceId);
+        var mirror = garment.FindPiece(link.MirrorId);
+        if (source == null || mirror == null)
+            return false;
+        (authority, partner) = mirrorEdited && !sourceEdited ? (mirror, source) : (source, mirror);
+        return true;
     }
 
     /// <summary>
@@ -2568,7 +2555,7 @@ public sealed class Workspace
     /// <summary>
     /// Keeps the 3D arrangement of linked pieces mirrored. When both sides of a link are edited the source wins.
     /// </summary>
-    private static void SyncSymmetryPlacement(Document doc, IReadOnlyCollection<string> editedPieceIds, bool clearDrape)
+    private static void SyncSymmetryPlacement(Document doc, IReadOnlyCollection<string> editedPieceIds)
     {
         if (editedPieceIds.Count == 0)
             return;
@@ -2577,18 +2564,11 @@ public sealed class Workspace
         {
             foreach (var link in garment.SymmetryLinks)
             {
-                bool sourceEdited = edited.Contains(link.SourceId);
-                bool mirrorEdited = edited.Contains(link.MirrorId);
-                if (!sourceEdited && !mirrorEdited)
+                if (!TryLinkedPair(garment, link, edited.Contains(link.SourceId), edited.Contains(link.MirrorId),
+                        out var authority, out var partner))
                     continue;
-                var source = garment.FindPiece(link.SourceId);
-                var mirror = garment.FindPiece(link.MirrorId);
-                if (source == null || mirror == null)
-                    continue;
-                var (authority, partner) = mirrorEdited && !sourceEdited ? (mirror, source) : (source, mirror);
                 MirrorPlacement(authority, partner);
-                if (clearDrape)
-                    partner.ClearDrape();
+                partner.ClearDrape();
             }
         }
     }
@@ -3019,7 +2999,7 @@ public sealed class Workspace
             foreach (var piece in doc.AllPieces().Where(p => ids.Contains(p.Id)))
                 ApplyPieceValue(piece, key, value);
             if (placementChanged)
-                SyncSymmetryPlacement(doc, ids, clearDrape: true);
+                SyncSymmetryPlacement(doc, ids);
         }, "piece:" + key + ":" + string.Join(",", ids.OrderBy(i => i)));
     }
 
@@ -3333,24 +3313,17 @@ public sealed class Workspace
         {
             foreach (var link in garment.SymmetryLinks)
             {
-                bool sourceSelected = _placementStart.ContainsKey(link.SourceId);
-                bool mirrorSelected = _placementStart.ContainsKey(link.MirrorId);
-                if (!sourceSelected && !mirrorSelected)
+                if (!TryLinkedPair(garment, link,
+                        _placementStart.ContainsKey(link.SourceId), _placementStart.ContainsKey(link.MirrorId),
+                        out var authority, out var partner))
                     continue;
-                var (authorityId, partnerId) = mirrorSelected && !sourceSelected
-                    ? (link.MirrorId, link.SourceId)
-                    : (link.SourceId, link.MirrorId);
-                if (_linkedPlacementStart.ContainsKey(partnerId))
-                    continue;
-                var authority = garment.FindPiece(authorityId);
-                var partner = garment.FindPiece(partnerId);
-                if (authority == null || partner == null)
+                if (_linkedPlacementStart.ContainsKey(partner.Id))
                     continue;
                 if (authority.Drape == null)
                     partner.ClearDrape();
                 else if (partner.Drape == null)
                     MirrorDrape(garment, authority, partner, garment.SymmetryAxisX ?? 0);
-                _linkedPlacementStart[partnerId] = partner.Drape;
+                _linkedPlacementStart[partner.Id] = partner.Drape;
             }
         }
         return true;
@@ -3368,13 +3341,7 @@ public sealed class Workspace
         {
             if (SelectedColliderId is not { } colliderId || Document.FindCollider(colliderId) is not { } form)
                 return;
-            if (snapStep > 0)
-            {
-                float Snap(float origin, float offset)
-                    => offset == 0 ? 0 : MathF.Round((origin + offset) / snapStep) * snapStep - origin;
-                translation = new Vector3(Snap(_placementSnapOrigin.X, translation.X), Snap(_placementSnapOrigin.Y, translation.Y),
-                    Snap(_placementSnapOrigin.Z, translation.Z));
-            }
+            translation = SnapTranslation(_placementSnapOrigin, translation, snapStep);
             _placementMoved |= translation != Vector3.Zero || !rotation.IsIdentity;
             form.Position = _placementPivot + Vector3.Transform(_colliderStartPosition - _placementPivot, rotation) + translation;
             if (!rotation.IsIdentity)
@@ -3384,13 +3351,7 @@ public sealed class Workspace
         }
         if (_placementStart == null)
             return;
-        if (snapStep > 0)
-        {
-            float Snap(float origin, float offset)
-                => offset == 0 ? 0 : MathF.Round((origin + offset) / snapStep) * snapStep - origin;
-            translation = new Vector3(Snap(_placementSnapOrigin.X, translation.X), Snap(_placementSnapOrigin.Y, translation.Y),
-                Snap(_placementSnapOrigin.Z, translation.Z));
-        }
+        translation = SnapTranslation(_placementSnapOrigin, translation, snapStep);
         _placementMoved |= translation != Vector3.Zero || !rotation.IsIdentity;
         var turn = Matrix4x4.CreateFromQuaternion(rotation);
         foreach (var piece in Document.AllPieces())
@@ -3428,16 +3389,9 @@ public sealed class Workspace
         {
             foreach (var link in garment.SymmetryLinks)
             {
-                bool sourceSelected = _placementStart.ContainsKey(link.SourceId);
-                bool mirrorSelected = _placementStart.ContainsKey(link.MirrorId);
-                if (!sourceSelected && !mirrorSelected)
-                    continue;
-                var (authorityId, partnerId) = mirrorSelected && !sourceSelected
-                    ? (link.MirrorId, link.SourceId)
-                    : (link.SourceId, link.MirrorId);
-                var authority = garment.FindPiece(authorityId);
-                var partner = garment.FindPiece(partnerId);
-                if (authority == null || partner == null)
+                if (!TryLinkedPair(garment, link,
+                        _placementStart.ContainsKey(link.SourceId), _placementStart.ContainsKey(link.MirrorId),
+                        out var authority, out var partner))
                     continue;
                 MirrorPlacement(authority, partner);
                 if (authority.Drape == null)
@@ -3445,7 +3399,7 @@ public sealed class Workspace
                     partner.ClearDrape();
                     continue;
                 }
-                if (_linkedPlacementStart.TryGetValue(partnerId, out var startDrape) && startDrape != null)
+                if (_linkedPlacementStart.TryGetValue(partner.Id, out var startDrape) && startDrape != null)
                     partner.Drape = TransformMirroredDrape(startDrape, _placementPivot, rotation, translation);
             }
         }
@@ -3523,7 +3477,7 @@ public sealed class Workspace
         }
         var edited = _placementStart.Keys.ToHashSet();
         SyncSymmetry(edited);
-        SyncSymmetryPlacement(Document, edited, clearDrape: true);
+        SyncSymmetryPlacement(Document, edited);
         History.NotifyLiveChange();
     }
 
@@ -3536,16 +3490,9 @@ public sealed class Workspace
         {
             foreach (var link in garment.SymmetryLinks)
             {
-                bool sourceSelected = _placementStart.ContainsKey(link.SourceId);
-                bool mirrorSelected = _placementStart.ContainsKey(link.MirrorId);
-                if (!sourceSelected && !mirrorSelected)
-                    continue;
-                var (authorityId, partnerId) = mirrorSelected && !sourceSelected
-                    ? (link.MirrorId, link.SourceId)
-                    : (link.SourceId, link.MirrorId);
-                var authority = garment.FindPiece(authorityId);
-                var partner = garment.FindPiece(partnerId);
-                if (authority == null || partner == null)
+                if (!TryLinkedPair(garment, link,
+                        _placementStart.ContainsKey(link.SourceId), _placementStart.ContainsKey(link.MirrorId),
+                        out var authority, out var partner))
                     continue;
                 if (authority.Drape == null)
                     partner.ClearDrape();
@@ -3553,6 +3500,15 @@ public sealed class Workspace
                     MirrorDrape(garment, authority, partner, garment.SymmetryAxisX ?? 0);
             }
         }
+    }
+
+    private static Vector3 SnapTranslation(Vector3 origin, Vector3 translation, float step)
+    {
+        if (!(step > 0))
+            return translation;
+        float Snap(float start, float offset)
+            => offset == 0 ? 0 : MathF.Round((start + offset) / step) * step - start;
+        return new Vector3(Snap(origin.X, translation.X), Snap(origin.Y, translation.Y), Snap(origin.Z, translation.Z));
     }
 
     public void EndPlacementEdit()
@@ -3579,10 +3535,7 @@ public sealed class Workspace
     }
 
     /// <summary>Rotation matrix for Euler angles in degrees, applied X then Y then Z (as <see cref="Placement"/> stores them).</summary>
-    public static Matrix4x4 EulerMatrix(Vector3 degrees)
-        => Matrix4x4.CreateRotationX(degrees.X * MathF.PI / 180f)
-         * Matrix4x4.CreateRotationY(degrees.Y * MathF.PI / 180f)
-         * Matrix4x4.CreateRotationZ(degrees.Z * MathF.PI / 180f);
+    public static Matrix4x4 EulerMatrix(Vector3 degrees) => CollisionForm.RotationMatrix(degrees);
 
     /// <summary>Inverse of <see cref="EulerMatrix"/>.</summary>
     public static Vector3 ToEuler(Matrix4x4 m)
@@ -3639,8 +3592,6 @@ public sealed class Workspace
             return;
         History.Execute(Lang.T("Change colour"), doc => EditableMaterial(doc, ids)!.Color = color, "material:color:" + current.Id);
     }
-
-    public void SetMaterialTexture(string? path) => SetMaterialMap("base", path);
 
     /// <summary>Sets or clears one of the material's texture maps: base, normal, roughness, metallic or opacity.</summary>
     public void SetMaterialMap(string kind, string? path)
@@ -3720,14 +3671,6 @@ public sealed class Workspace
         History.Execute(Lang.T("Add reference image"), doc => doc.References.Add(reference));
         SelectReference(reference.Id);
         return reference;
-    }
-
-    public void RemoveReference(string referenceId)
-    {
-        var reference = Document.References.FirstOrDefault(r => r.Id == referenceId);
-        if (reference == null || reference.Locked)
-            return;
-        History.Execute(Lang.T("Delete reference image"), doc => doc.References.RemoveAll(r => r.Id == referenceId));
     }
 
     public void RemoveAllReferences()

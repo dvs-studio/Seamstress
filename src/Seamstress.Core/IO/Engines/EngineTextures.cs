@@ -2,15 +2,6 @@ using Seamstress.Core.Model;
 
 namespace Seamstress.Core.IO.Engines;
 
-public enum MaterialTextureKind
-{
-    Base,
-    Normal,
-    Roughness,
-    Metallic,
-    Opacity,
-}
-
 /// <summary>The bundle-relative image paths assigned to one material.</summary>
 public sealed class MaterialTextures
 {
@@ -25,16 +16,6 @@ public sealed class MaterialTextures
 
     /// <summary>Whether the opacity image has an alpha channel; otherwise its red channel is used.</summary>
     public bool OpacityHasAlpha { get; init; }
-
-    public string? this[MaterialTextureKind kind] => kind switch
-    {
-        MaterialTextureKind.Base => Base,
-        MaterialTextureKind.Normal => Normal,
-        MaterialTextureKind.Roughness => Roughness,
-        MaterialTextureKind.Metallic => Metallic,
-        MaterialTextureKind.Opacity => Opacity,
-        _ => null,
-    };
 }
 
 /// <summary>

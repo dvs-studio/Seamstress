@@ -25,8 +25,6 @@ Item {
     signal contextMenuRequested()
 
     // Camera gestures from Preferences: plain left belongs to the tools, modified left can pan.
-    readonly property var panKeys: { App.keysRevision; return JSON.parse(App.keysJson("view.pan2d")) }
-    readonly property var zoomKeys: { App.keysRevision; return JSON.parse(App.keysJson("view.zoom2d")) }
     function buttonName(button) {
         return button === Qt.LeftButton ? "MouseLeft"
              : button === Qt.MiddleButton ? "MouseMiddle"
@@ -76,7 +74,6 @@ Item {
 
     function refresh() {
         scene = JSON.parse(App.patternScene())
-        refreshBody()
         loadReferenceImages()
         // Re-frame when switching between pattern and UV space, and the first time there is something to show.
         if (scene.mode !== framedMode || (!framedOnce && scene.pieces.length > 0)) {
@@ -174,7 +171,7 @@ Item {
         canvas.requestPaint()
     }
 
-    Component.onCompleted: refresh()
+    Component.onCompleted: { refreshBody(); refresh() }
     onWidthChanged: if (!userAdjusted) frameAll(); else canvas.requestPaint()
     onHeightChanged: if (!userAdjusted) frameAll(); else canvas.requestPaint()
 
@@ -185,6 +182,7 @@ Item {
         function onShowBodyOutlineChanged() { canvas.requestPaint() }
         function onImperialChanged() { canvas.requestPaint() }
         function onLanguageRevisionChanged() { canvas.requestPaint() }
+        function onThemeChoiceChanged() { canvas.requestPaint() }
     }
 
     Canvas {
@@ -401,8 +399,14 @@ Item {
 
             for (const p of s.pieces) {
                 if (showPoints || p.selected) {
+                    let chosenSet = null
+                    if (p.selectedPoints !== undefined) {
+                        chosenSet = {}
+                        for (const index of p.selectedPoints)
+                            chosenSet[index] = true
+                    }
                     for (let i = 0; i < p.points.length; i += 2) {
-                        const chosen = p.selectedPoint === i / 2 || (p.selectedPoints !== undefined && p.selectedPoints.indexOf(i / 2) >= 0)
+                        const chosen = p.selectedPoint === i / 2 || (chosenSet !== null && chosenSet[i / 2] === true)
                         const r = chosen ? 5 : 3.5
                         ctx.fillStyle = chosen ? root.accent : App.themePointFill
                         ctx.strokeStyle = "#1b1c1f"
@@ -762,7 +766,6 @@ Item {
                 spacing: 6
                 Label { text: root.tr("Width") }
                 NumberField {
-                    id: widthField
                     Layout.fillWidth: true
                     implicitHeight: 26
                     padding: 3

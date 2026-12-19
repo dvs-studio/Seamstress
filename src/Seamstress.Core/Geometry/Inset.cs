@@ -655,35 +655,11 @@ public static class Inset
         string bad = Lang.T("Too wide: the cut line would cross another edge or a hole.");
         var shapes = new List<PatternPiece> { new() { Points = result.Points, Holes = result.Holes } };
         shapes.AddRange(result.Bands.Select(b => new PatternPiece { Points = b.Outline, Holes = b.Holes }));
-        if (!shapes.All(Valid))
+        if (!shapes.All(shape => Outline.IsValidShape(shape, 1e-3f)))
             return bad;
         float before = Outline.Area(piece);
         float after = shapes.Sum(Outline.Area);
         return MathF.Abs(after - before) <= 0.01f * before + 0.5f ? null : bad;
-    }
-
-    private static bool Valid(PatternPiece shape)
-    {
-        if (shape.Points.Count < 3 || shape.Holes.Any(h => h.Count < 3))
-            return false;
-        var outer = Outline.Flatten(shape);
-        if (!Outline.IsSimple(outer) || Outline.SignedArea(outer) <= 1e-3f)
-            return false;
-        var holes = Outline.FlattenHoles(shape);
-        for (int i = 0; i < holes.Count; i++)
-        {
-            var hole = holes[i];
-            if (!Outline.IsSimple(hole) || Outline.SignedArea(hole) >= -1e-3f)
-                return false;
-            if (!Outline.Contains(outer, hole[0]) || Outline.Crosses(hole, outer))
-                return false;
-            for (int j = 0; j < i; j++)
-            {
-                if (Outline.Crosses(hole, holes[j]) || Outline.Contains(hole, holes[j][0]) || Outline.Contains(holes[j], hole[0]))
-                    return false;
-            }
-        }
-        return true;
     }
 
     // ---------------------------------------------------------------- curves

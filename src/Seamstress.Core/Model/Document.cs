@@ -47,9 +47,6 @@ public sealed class Document
 
     public FabricMaterial? FindMaterial(string? id) => Materials.FirstOrDefault(m => m.Id == id);
 
-    public InternalLine? FindInternalLine(string? pieceId, string? lineId)
-        => FindPiece(pieceId)?.FindInternalLine(lineId);
-
     public IEnumerable<PatternPiece> AllPieces() => Garments.SelectMany(g => g.Pieces);
 
     /// <summary>Returns a name not yet used by any garment, group or piece.</summary>
@@ -483,7 +480,14 @@ public sealed class PatternPiece
     public InternalLine? FindInternalLine(string? id)
         => id == null ? null : InternalLines.FirstOrDefault(l => l.Id == id);
 
-    public IEnumerable<PatternPoint> AllPoints() => Holes.Aggregate((IEnumerable<PatternPoint>)Points, (all, hole) => all.Concat(hole));
+    public IEnumerable<PatternPoint> AllPoints()
+    {
+        foreach (var point in Points)
+            yield return point;
+        foreach (var hole in Holes)
+            foreach (var point in hole)
+                yield return point;
+    }
 
     public void ClearDrape()
     {

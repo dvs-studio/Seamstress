@@ -162,12 +162,11 @@ public static class Outline
     public static float DistanceToInternalLine(InternalLine line, Vector2 point)
         => DistanceToPolyline(point, FlattenInternalLine(line), false);
 
-    /// <summary>Returns <paramref name="segments"/>+1 points spaced evenly by arc length along an edge.</summary>
-    public static Vector2[] SampleEdge(PatternPiece piece, int edge, int segments)
+    /// <summary>Returns <paramref name="segments"/>+1 points spaced evenly by arc length along a polyline.</summary>
+    public static Vector2[] Resample(IReadOnlyList<Vector2> pts, int segments)
     {
         segments = Math.Max(1, segments);
         var result = new Vector2[segments + 1];
-        var pts = FlattenEdge(piece, edge);
         result[0] = pts[0];
         result[segments] = pts[^1];
         if (segments == 1)
@@ -190,6 +189,10 @@ public static class Outline
         return result;
     }
 
+    /// <summary>Returns <paramref name="segments"/>+1 points spaced evenly by arc length along an edge.</summary>
+    public static Vector2[] SampleEdge(PatternPiece piece, int edge, int segments)
+        => Resample(FlattenEdge(piece, edge), segments);
+
     /// <summary>The outer outline as a closed polygon (last point not repeated), in local coordinates.</summary>
     public static List<Vector2> Flatten(PatternPiece piece) => FlattenLoop(piece, 0, piece.Points.Count);
 
@@ -207,6 +210,31 @@ public static class Outline
                 list.Add(pts[i]);
         }
         return list;
+    }
+
+    /// <summary>True when a piece outline and its holes form a valid, non-self-intersecting shape.</summary>
+    public static bool IsValidShape(PatternPiece shape, float areaEpsilon)
+    {
+        if (shape.Points.Count < 3 || shape.Holes.Any(h => h.Count < 3))
+            return false;
+        var outer = Flatten(shape);
+        if (!IsSimple(outer) || SignedArea(outer) <= areaEpsilon)
+            return false;
+        var holes = FlattenHoles(shape);
+        for (int i = 0; i < holes.Count; i++)
+        {
+            var hole = holes[i];
+            if (!IsSimple(hole) || SignedArea(hole) >= -areaEpsilon)
+                return false;
+            if (!Contains(outer, hole[0]) || Crosses(hole, outer))
+                return false;
+            for (int j = 0; j < i; j++)
+            {
+                if (Crosses(hole, holes[j]) || Contains(hole, holes[j][0]) || Contains(holes[j], hole[0]))
+                    return false;
+            }
+        }
+        return true;
     }
 
     public static float SignedArea(IReadOnlyList<Vector2> polygon)

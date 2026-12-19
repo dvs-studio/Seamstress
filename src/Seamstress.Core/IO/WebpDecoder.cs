@@ -30,7 +30,7 @@ public static class WebpDecoder
         {
             data = File.ReadAllBytes(path);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return false;
         }
@@ -86,14 +86,13 @@ public static class WebpDecoder
             PngWriter.WriteRgba(outputPath, width, height, rgba);
             return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return false;
         }
     }
 
-    public static bool IsWebp(ReadOnlySpan<byte> data)
-        => data.Length >= 12 && data[..4].SequenceEqual("RIFF"u8) && data[8..12].SequenceEqual("WEBP"u8);
+    public static bool IsWebp(ReadOnlySpan<byte> data) => ImageHeader.IsWebp(data);
 
     private static bool EnsureLoaded()
     {

@@ -15,7 +15,7 @@ internal sealed class ReferenceImageCache : IDisposable
     public ReferenceImageCache()
     {
         string root = Path.GetTempPath();
-        RemoveStaleFolders(root);
+        ViewportSync.RemoveStaleFolders(root, "seamstress-refs-");
         _folder = Path.Combine(root, $"seamstress-refs-{Environment.ProcessId}");
         Directory.CreateDirectory(_folder);
     }
@@ -40,28 +40,6 @@ internal sealed class ReferenceImageCache : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return ViewportSync.ToUrl(path);
-        }
-    }
-
-    private static void RemoveStaleFolders(string root)
-    {
-        try
-        {
-            foreach (string dir in Directory.GetDirectories(root, "seamstress-refs-*"))
-            {
-                string suffix = Path.GetFileName(dir)["seamstress-refs-".Length..];
-                if (!int.TryParse(suffix, out int pid))
-                    continue;
-                bool alive;
-                try { alive = !System.Diagnostics.Process.GetProcessById(pid).HasExited; }
-                catch (ArgumentException) { alive = false; }
-                if (!alive)
-                    Directory.Delete(dir, true);
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // Left-over reference caches from an earlier run are harmless.
         }
     }
 

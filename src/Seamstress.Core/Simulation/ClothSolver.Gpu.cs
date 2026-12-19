@@ -24,80 +24,40 @@ public sealed partial class ClothSolver : IDisposable
     private bool _gpuTried;
     private bool _gpuUnavailable;
 
-    /// <summary>Why the OpenGL path could not start, if it was tried and failed.</summary>
-    public static string? GpuFailure { get; private set; }
-
-    /// <summary>True when the last step ran on the OpenGL compute backend.</summary>
-    public bool UsingGpu { get; private set; }
-
-    /// <summary>Constraint color counts and renderer, for diagnostics.</summary>
-    public string? GpuDetails { get; private set; }
-
-    /// <summary>Time spent uploading, dispatching and reading back in the most recent GPU step.</summary>
-    public double GpuUploadMilliseconds { get; private set; }
-    public double GpuDispatchMilliseconds { get; private set; }
-    public double GpuReadbackMilliseconds { get; private set; }
-
-    /// <summary>Runs the interactive (post-sewing) part of a step on the GPU. Returns false when the CPU must step.</summary>
-    /// <summary>True when the solver is still sewing and therefore has to use the CPU.</summary>
-    public bool AnySewing => _anySewing;
-
     private bool TryStepGpu(float h, int substeps)
     {
         if (Settings.SelfCollision && !GpuWithSelfCollision)
-        {
-            UsingGpu = false;
             return false;
-        }
         if (!UseGpu || _gpuUnavailable)
-        {
-            UsingGpu = false;
             return false;
-        }
         if (_gpu == null && !_gpuTried)
         {
             _gpuTried = true;
-            try
-            {
-                _gpu = GpuBackend.Create(this);
-            }
-            catch (Exception e)
-            {
-                GpuFailure = e.Message;
-                _gpu = null;
+            _gpu = GpuBackend.Create(this);
+            if (_gpu == null)
                 _gpuUnavailable = true;
-            }
         }
         if (_gpu == null || _anySewing || _hasInflation || _collisionForms.Count > 0)
-        {
-            UsingGpu = false;
             return false;
-        }
         return TryRunGpu(h, substeps);
     }
 
     private bool TryRunGpu(float h, int substeps)
     {
         if (_gpu == null)
-        {
-            UsingGpu = false;
             return false;
-        }
         try
         {
             if (Settings.SelfCollision)
                 FindContacts();
             _gpu.Step(h, substeps, PinchHandPath(h, substeps, out int handCount), handCount);
-            UsingGpu = true;
             return true;
         }
-        catch (Exception e)
+        catch (Exception)
         {
-            GpuFailure = e.ToString();
             _gpu?.Dispose();
             _gpu = null;
             _gpuUnavailable = true;
-            UsingGpu = false;
             Array.Copy(Positions, _previous, Positions.Length);
             Array.Clear(_velocity);
             return false;
@@ -142,14 +102,9 @@ public sealed partial class ClothSolver : IDisposable
 
     private sealed unsafe class GpuBackend : IDisposable
     {
-        private const uint PosBinding = 0, PrevBinding = 1, VelBinding = 2, StaticABinding = 3, StaticBBinding = 4;
-        private const uint SewingBinding = 5, ConstraintBinding = 6, CorrectionBinding = 7, StartBinding = 8, IndexBinding = 9;
-        private const uint ContactStartBinding = 10, ContactBinding = 11, TriangleBinding = 12, PinchBinding = 13;
-
         private readonly ClothSolver _solver;
         private readonly int _n;
         private readonly int _triCount;
-        private readonly int _substeps;
 
         private readonly Glfw _glfw;
         private readonly WindowHandle* _window;
@@ -186,7 +141,6 @@ public sealed partial class ClothSolver : IDisposable
             _solver = solver;
             _n = solver.Positions.Length;
             _triCount = solver._tris.Length / 3;
-            _substeps = Math.Clamp(solver.Settings.Substeps, 1, 64);
             _gravity = new Vector3(0, solver.Settings.Gravity, 0);
 
             _glfw = Glfw.GetApi();
@@ -210,7 +164,7 @@ public sealed partial class ClothSolver : IDisposable
                 throw new InvalidOperationException("Software OpenGL is not used for cloth.");
             }
             _gl.GetInteger(GetPName.MaxShaderStorageBufferBindings, out int maxBindings);
-            if (maxBindings < 14)
+            if (maxBindings < 16)
                 throw new InvalidOperationException("Not enough shader storage buffer bindings.");
 
             _constraint = Compile(GpuConstraintShader);
@@ -259,7 +213,6 @@ public sealed partial class ClothSolver : IDisposable
             _distance = Colored(solver._ca, solver._cb, solver._rest, solver._compliance);
             _seam = Colored(solver._sa, solver._sb, null, null);
             _hinge = Colored(solver._ha, solver._hb, solver._hrest, solver._hcompliance);
-            _solver.GpuDetails = $"{renderer}; colors distance {_distance.Colors}, seam {_seam.Colors}, hinge {_hinge.Colors}";
 
             var triangles = new uint[Math.Max(1, _triCount) * 4];
             for (int t = 0; t < _triCount; t++)
@@ -317,9 +270,8 @@ public sealed partial class ClothSolver : IDisposable
             {
                 return new GpuBackend(solver);
             }
-            catch (Exception e)
+            catch (Exception)
             {
-                GpuFailure = e.Message;
                 return null;
             }
         }
@@ -494,11 +446,7 @@ public sealed partial class ClothSolver : IDisposable
 
         public void Step(float h, int substeps, Vector3[] hands, int handCount)
         {
-            var timing = System.Diagnostics.Stopwatch.StartNew();
             UploadFrame();
-            _solver.GpuUploadMilliseconds = timing.Elapsed.TotalMilliseconds;
-            timing.Restart();
-
             float invH = 1f / h;
             float invH2 = 1f / (h * h);
             float closing = SeamClosingSpeed * h;
@@ -590,32 +538,33 @@ public sealed partial class ClothSolver : IDisposable
                 _gl.MemoryBarrier(MemoryBarrierMask.ShaderStorageBarrierBit);
             }
             _gl.MemoryBarrier(MemoryBarrierMask.AllBarrierBits);
-            _solver.GpuDispatchMilliseconds = timing.Elapsed.TotalMilliseconds;
-            timing.Restart();
             ScheduleReadback();
-            _solver.GpuReadbackMilliseconds = timing.Elapsed.TotalMilliseconds;
         }
 
         private void Bind(uint binding, uint buffer) => _gl.BindBufferBase(BufferTargetARB.ShaderStorageBuffer, binding, buffer);
 
         private void UploadFrame()
         {
-            var positions = _solver.Positions;
-            var previous = _solver._previous;
-            var velocity = _solver._velocity;
-            for (int i = 0; i < _n; i++)
+            if (!_stateUploaded)
             {
-                _posData[4 * i] = positions[i].X;
-                _posData[4 * i + 1] = positions[i].Y;
-                _posData[4 * i + 2] = positions[i].Z;
-                _prevData[4 * i] = previous[i].X;
-                _prevData[4 * i + 1] = previous[i].Y;
-                _prevData[4 * i + 2] = previous[i].Z;
-                _velData[4 * i] = velocity[i].X;
-                _velData[4 * i + 1] = velocity[i].Y;
-                _velData[4 * i + 2] = velocity[i].Z;
-                _staticBData[4 * i + 1] = _solver._openStitch[i] ? 1 : 0;
+                var positions = _solver.Positions;
+                var previous = _solver._previous;
+                var velocity = _solver._velocity;
+                for (int i = 0; i < _n; i++)
+                {
+                    _posData[4 * i] = positions[i].X;
+                    _posData[4 * i + 1] = positions[i].Y;
+                    _posData[4 * i + 2] = positions[i].Z;
+                    _prevData[4 * i] = previous[i].X;
+                    _prevData[4 * i + 1] = previous[i].Y;
+                    _prevData[4 * i + 2] = previous[i].Z;
+                    _velData[4 * i] = velocity[i].X;
+                    _velData[4 * i + 1] = velocity[i].Y;
+                    _velData[4 * i + 2] = velocity[i].Z;
+                }
             }
+            for (int i = 0; i < _n; i++)
+                _staticBData[4 * i + 1] = _solver._openStitch[i] ? 1 : 0;
             int handCount = _solver._pinchHands.Length;
             int pinchStride = _n * 4;
             if (handCount > 0)

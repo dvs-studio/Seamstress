@@ -8,20 +8,18 @@ public partial class AppController
     /// <summary>Writes a ready-to-import bundle for "unity", "godot", "o3de" or "unreal".</summary>
     public bool ExportToEngine(string engine, string pathUrl, bool weld, bool activeOnly)
     {
-        EngineTarget target;
-        switch (engine)
-        {
-            case "unity": target = EngineTarget.Unity; break;
-            case "godot": target = EngineTarget.Godot; break;
-            case "o3de": target = EngineTarget.O3de; break;
-            case "unreal": target = EngineTarget.Unreal; break;
-            default: throw new InvalidOperationException($"Unknown engine '{engine}'.");
-        }
-
         string path = LocalPath(pathUrl);
         AppLog.Write($"Exporting {engine} bundle to {path} (weld seams: {weld}; active garment only: {activeOnly})");
         try
         {
+            EngineTarget target = engine switch
+            {
+                "unity" => EngineTarget.Unity,
+                "godot" => EngineTarget.Godot,
+                "o3de" => EngineTarget.O3de,
+                "unreal" => EngineTarget.Unreal,
+                _ => throw new InvalidOperationException($"Unknown engine '{engine}'."),
+            };
             var scene = BuildExport(weld, activeOnly, engine: true);
             string bundleName = target == EngineTarget.Unity
                 ? Path.GetFileNameWithoutExtension(path)

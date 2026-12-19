@@ -205,6 +205,7 @@
   "Denim": "Mezclilla",
   "Detect Automatically": "Detectar automáticamente",
   "Do you want to save them first?": "¿Quiere guardarlos antes?",
+  "Documentation": "Documentación",
   "Don't Save": "No guardar",
   "Drag a point to move it, drag an edge to curve it, double-click an edge to add a point (or inside the piece to select all its points), Delete removes the selected point. Hold Shift to snap to the grid. Click an edge to see its length.": "Arrastre un punto para moverlo, arrastre un borde para curvarlo, haga doble clic en un borde para añadir un punto (o dentro de la pieza para seleccionar todos sus puntos); Supr elimina el punto seleccionado. Mantenga Mayús para ajustar a la cuadrícula. Haga clic en un borde para ver su longitud.",
   "Drag a straight line across the pieces to cut them apart. Hold Shift to keep to 15° steps. Esc cancels.": "Arrastra una línea recta sobre las piezas para cortarlas. Mantén Mayús para ajustar a pasos de 15°. Esc cancela.",

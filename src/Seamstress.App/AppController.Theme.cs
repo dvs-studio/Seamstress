@@ -36,16 +36,18 @@ public partial class AppController
     public string ThemesFolderUrl => ViewportSync.ToUrl(ThemesFolder);
 
     /// <summary>Shows the Themes folder in the system's file manager.</summary>
-    public void OpenThemesFolder()
+    public void OpenThemesFolder() => OpenFolder(ThemesFolder, Lang.T("Could not open the themes folder."));
+
+    private void OpenFolder(string folder, string failureMessage)
     {
         try
         {
-            Directory.CreateDirectory(ThemesFolder);
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ThemesFolder) { UseShellExecute = true });
+            Directory.CreateDirectory(folder);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            Fail(Lang.T("Could not open the themes folder."), e);
+            Fail(failureMessage, e);
         }
     }
 
@@ -148,7 +150,7 @@ public partial class AppController
         foreach (string role in Theme.Roles)
             custom[role] = Theme.ColorOr(_settings.CustomTheme, role, Theme.DefaultColor(role));
         _customTheme = _settings.CustomTheme.Any(c => Theme.Roles.Contains(c.Key) && Theme.IsColor(c.Value)) ? custom : new();
-        _customThemeName = _settings.CustomThemeName;
+        _customThemeName = _customTheme.Count > 0 ? _settings.CustomThemeName : "";
         if (_settings.Theme == "custom" && HasCustomTheme)
             _themeChoice = "custom";
         else
@@ -163,46 +165,8 @@ public partial class AppController
     {
         _theme = colors;
         Notify(nameof(ThemeChoice));
-        Notify(nameof(ThemeWindow));
-        Notify(nameof(ThemeWindowText));
-        Notify(nameof(ThemeBase));
-        Notify(nameof(ThemeAlternateBase));
-        Notify(nameof(ThemeText));
-        Notify(nameof(ThemeButton));
-        Notify(nameof(ThemeButtonText));
-        Notify(nameof(ThemeHighlight));
-        Notify(nameof(ThemeHighlightedText));
-        Notify(nameof(ThemeMid));
-        Notify(nameof(ThemeDark));
-        Notify(nameof(ThemeLight));
-        Notify(nameof(ThemeMidlight));
-        Notify(nameof(ThemeShadow));
-        Notify(nameof(ThemePlaceholderText));
-        Notify(nameof(ThemeToolTipBase));
-        Notify(nameof(ThemeToolTipText));
-        Notify(nameof(ThemeBrightText));
-        Notify(nameof(ThemeLink));
-        Notify(nameof(ThemeViewerBg));
-        Notify(nameof(ThemeGridMinor));
-        Notify(nameof(ThemeGridMajor));
-        Notify(nameof(ThemeGridAxis));
-        Notify(nameof(ThemeCheckerA));
-        Notify(nameof(ThemeCheckerB));
-        Notify(nameof(ThemeCheckerEdge));
-        Notify(nameof(ThemeGhostFill));
-        Notify(nameof(ThemeGhostStroke));
-        Notify(nameof(ThemeEdgeActive));
-        Notify(nameof(ThemeEdgeIdle));
-        Notify(nameof(ThemeLabelActive));
-        Notify(nameof(ThemeLabelDim));
-        Notify(nameof(ThemePointFill));
-        Notify(nameof(ThemeOverlayText));
-        Notify(nameof(ThemeAnnotation));
-        Notify(nameof(ThemeAnnotationDeep));
-        Notify(nameof(ThemeAnnotationFill));
-        Notify(nameof(ThemeWarningText));
-        Notify(nameof(ThemeDangerText));
-        Notify(nameof(ThemeInfoText));
+        foreach (string role in Theme.Roles)
+            Notify("Theme" + char.ToUpperInvariant(role[0]) + role[1..]);
     }
 
     private string Role(string role) => _theme.TryGetValue(role, out var value) ? value : Theme.DefaultColor(role);

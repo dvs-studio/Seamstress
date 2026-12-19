@@ -29,13 +29,7 @@ internal static class UnrealExporter
         string readmePath = Path.Combine(bundleFolder, "README.md");
         files.Add(EngineBundle.WriteText(readmePath, BuildReadme(scene, bundleName)));
 
-        return new EngineExportResult(
-            EngineTarget.Unreal,
-            bundleFolder,
-            files,
-            scene.Meshes.Count,
-            EngineBundle.TriangleCount(scene),
-            EngineBundle.FaceCount(scene));
+        return EngineBundle.Result(EngineTarget.Unreal, bundleFolder, files, scene);
     }
 
     private static string BuildImportScript(string bundleName)

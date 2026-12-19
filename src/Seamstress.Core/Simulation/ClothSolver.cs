@@ -632,17 +632,4 @@ public sealed partial class ClothSolver
         Positions[i] -= slide <= grip ? tangent : tangent * (grip / slide);
     }
 
-    /// <summary>Copies the current particle positions of a piece into a new drape array.</summary>
-    public float[] ExtractDrape(ClothPiece piece)
-    {
-        var drape = new float[piece.Mesh.VertexCount * 3];
-        for (int i = 0; i < piece.Mesh.VertexCount; i++)
-        {
-            var p = Positions[piece.Offset + i];
-            drape[3 * i] = p.X;
-            drape[3 * i + 1] = p.Y;
-            drape[3 * i + 2] = p.Z;
-        }
-        return drape;
-    }
 }

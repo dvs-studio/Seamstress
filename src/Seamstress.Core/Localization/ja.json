@@ -205,6 +205,7 @@
   "Denim": "デニム",
   "Detect Automatically": "自動検出",
   "Do you want to save them first?": "先に保存しますか？",
+  "Documentation": "ドキュメント",
   "Don't Save": "保存しない",
   "Drag a point to move it, drag an edge to curve it, double-click an edge to add a point (or inside the piece to select all its points), Delete removes the selected point. Hold Shift to snap to the grid. Click an edge to see its length.": "点をドラッグで移動、辺をドラッグで曲げ、辺をダブルクリックで点を追加（ピースの内側をダブルクリックするとすべての点を選択）、Delete で選択した点を削除。Shift を押しながらでグリッドにスナップ。辺をクリックすると長さを表示。",
   "Drag a straight line across the pieces to cut them apart. Hold Shift to keep to 15° steps. Esc cancels.": "ピースを横切る直線をドラッグして切断します。Shift で 15° 刻みに固定します。Esc でキャンセルします。",

@@ -128,13 +128,13 @@ public static class MakeHumanExporter
         File.WriteAllText(mhcloPath, clo.ToString());
 
         var material = meshes[0].Parts[0].Material;
-        var (r, g, b2) = ExportScene.ParseColor(material.Color);
+        var (red, green, blue) = ExportScene.ParseColor(material.Color);
         var mat = new StringBuilder();
         mat.Append("# Material for ").Append(displayName).Append(" (exported by Seamstress)\n\n");
         mat.Append("name ").Append(name).Append('\n');
         mat.Append("description ").Append(material.Name).Append("\n\n");
         mat.Append("ambientColor 0.5 0.5 0.5\n");
-        mat.Append(inv, $"diffuseColor {r:0.####} {g:0.####} {b2:0.####}\n");
+        mat.Append(inv, $"diffuseColor {red:0.####} {green:0.####} {blue:0.####}\n");
         mat.Append(inv, $"specularColor {(1 - material.Roughness) * 0.3f:0.####} {(1 - material.Roughness) * 0.3f:0.####} {(1 - material.Roughness) * 0.3f:0.####}\n");
         mat.Append(inv, $"shininess {1 - material.Roughness:0.####}\n");
         mat.Append("emissiveColor 0.0 0.0 0.0\n");

@@ -46,6 +46,8 @@ public sealed class History
         _undo.Clear();
         _redo.Clear();
         _pending = null;
+        _mergeKey = null;
+        _mergeTime = 0;
         _currentId = _savedId = _nextId++;
         Changed?.Invoke();
     }
@@ -110,6 +112,8 @@ public sealed class History
             return;
         Current = _pending;
         _pending = null;
+        _mergeKey = null;
+        _mergeTime = 0;
         Changed?.Invoke();
     }
 

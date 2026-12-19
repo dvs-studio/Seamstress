@@ -71,13 +71,7 @@ internal static class UnityExporter
                 package.AddFile(bundleRoot + "/README.md", Encoding.UTF8.GetBytes(BuildReadme(scene, bundleName)));
             }
 
-            return new EngineExportResult(
-                EngineTarget.Unity,
-                packagePath,
-                new[] { packagePath },
-                scene.Meshes.Count,
-                EngineBundle.TriangleCount(scene),
-                EngineBundle.FaceCount(scene));
+            return EngineBundle.Result(EngineTarget.Unity, packagePath, new[] { packagePath }, scene);
         }
         finally
         {

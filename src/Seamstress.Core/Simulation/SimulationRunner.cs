@@ -52,6 +52,8 @@ public sealed class SimulationRunner : IDisposable
     {
         if (_running)
             return;
+        lock (_startGate)
+            _startRequested = false;
         _running = true;
         _thread = new Thread(Loop) { IsBackground = true, Name = "Seamstress simulation" };
         _thread.Start();

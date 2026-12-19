@@ -107,7 +107,6 @@ AppDialog {
 
         // Topics down the side.
         ListView {
-            id: topics
             Layout.preferredWidth: 150
             Layout.fillHeight: true
             model: root.pages
@@ -189,7 +188,6 @@ AppDialog {
                             spacing: 8
                             Label { text: tr("Logs folder"); opacity: 0.75 }
                             Label {
-                                id: logsFolder
                                 Layout.fillWidth: true
                                 text: App.logsFolder
                                 opacity: 0.75
@@ -644,7 +642,6 @@ AppDialog {
                 ListModel { id: keyModel }
 
                 ListView {
-                    id: keyList
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true

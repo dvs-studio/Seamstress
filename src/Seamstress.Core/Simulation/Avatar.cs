@@ -88,7 +88,6 @@ public sealed class Avatar
         var body = Ground(obj.ToTriMesh(IsBody, MakeHumanBase.UnitsToMetres), out var offset);
         var info = new MakeHumanBase
         {
-            Path = baseObjPath,
             Vertices = obj.Positions,
             BodyTriangles = obj.Triangulate(IsBody),
             Offset = offset,
@@ -113,8 +112,6 @@ public sealed class MakeHumanBase
 {
     /// <summary>MakeHuman models are authored in decimetres.</summary>
     public const float UnitsToMetres = 0.1f;
-
-    public required string Path { get; init; }
 
     /// <summary>All base mesh vertices in file order (MakeHuman units); .mhclo files refer to these indices.</summary>
     public required Vector3[] Vertices { get; init; }

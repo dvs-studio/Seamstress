@@ -41,31 +41,43 @@ public partial class AppController
             if (!garment.Expanded)
                 continue;
 
-            var order = garment.OrderedLayerIds();
-            void Children(string? parent, int depth)
+            var groups = garment.Groups.ToDictionary(g => g.Id);
+            var pieces = garment.Pieces.ToDictionary(p => p.Id);
+            var hasChildren = groups.Values.Select(g => g.ParentId).Concat(pieces.Values.Select(p => p.GroupId))
+                .Where(id => id != null).ToHashSet();
+            var children = new Dictionary<string, List<string>>();
+            foreach (string id in garment.OrderedLayerIds())
             {
-                foreach (string id in order)
+                string? parent = groups.TryGetValue(id, out var group) ? group.ParentId
+                    : pieces.TryGetValue(id, out var piece) ? piece.GroupId : null;
+                string key = parent ?? "";
+                if (!children.TryGetValue(key, out var list))
+                    children[key] = list = new List<string>();
+                list.Add(id);
+            }
+            void Children(string parent, int depth)
+            {
+                if (!children.TryGetValue(parent, out var list))
+                    return;
+                foreach (string id in list)
                 {
-                    if (garment.FindGroup(id) is { } group)
+                    if (groups.TryGetValue(id, out var group))
                     {
-                        if (group.ParentId != parent)
-                            continue;
-                        bool any = garment.Groups.Any(g => g.ParentId == group.Id) || garment.Pieces.Any(p => p.GroupId == group.Id);
-                        Row(group.Id, "group", group.Name, depth, group.Visible, group.Expanded, _workspace.SelectedLayerId == group.Id, any,
+                        Row(group.Id, "group", group.Name, depth, group.Visible, group.Expanded, _workspace.SelectedLayerId == group.Id,
+                            hasChildren.Contains(group.Id),
                             $",\"garment\":{Q(garment.Id)},\"parentId\":{Q(group.ParentId)}");
                         if (group.Expanded)
                             Children(group.Id, depth + 1);
-                        continue;
                     }
-                    var piece = garment.FindPiece(id);
-                    if (piece == null || piece.GroupId != parent)
-                        continue;
-                    var material = doc.FindMaterial(piece.MaterialId);
-                    Row(piece.Id, "piece", piece.Name, depth, piece.Visible, false, _workspace.SelectedPieces.Contains(piece.Id), false,
-                        $",\"garment\":{Q(garment.Id)},\"groupId\":{Q(piece.GroupId)},\"color\":{Q(material?.Color ?? "#C8CED8")}");
+                    else if (pieces.TryGetValue(id, out var piece))
+                    {
+                        var material = doc.FindMaterial(piece.MaterialId);
+                        Row(piece.Id, "piece", piece.Name, depth, piece.Visible, false, _workspace.SelectedPieces.Contains(piece.Id), false,
+                            $",\"garment\":{Q(garment.Id)},\"groupId\":{Q(piece.GroupId)},\"color\":{Q(material?.Color ?? "#C8CED8")}");
+                    }
                 }
             }
-            Children(null, 1);
+            Children("", 1);
         }
         sb.Append(']');
         return sb.ToString();
@@ -210,7 +222,6 @@ public partial class AppController
             sb.Append(",\"particleDistance\":").Append(N(piece.ParticleDistance ?? 0));
             sb.Append(",\"area\":").Append(N(pieces.Sum(Outline.Area)));
             sb.Append(",\"faces\":").Append(pieces.Sum(p => _workspace.MeshFor(doc.GarmentOfPiece(p.Id)!).Find(p.Id)?.FaceCount ?? 0));
-            sb.Append(",\"vertices\":").Append(pieceMesh?.VertexCount ?? 0);
             sb.Append(",\"draped\":").Append(B(pieceMesh != null && piece.Drape != null && piece.DrapeKey == pieceMesh.Key));
             sb.Append(",\"uvScale\":").Append(N(piece.Uv.Scale)).Append(",\"uvRotation\":").Append(N(piece.Uv.Rotation));
             sb.Append(",\"texelDensity\":").Append(N(layout.TexelDensity(piece, material, _settings.TextureResolution)));
@@ -225,14 +236,13 @@ public partial class AppController
             if (material != null)
             {
                 sb.Append(",\"material\":{\"id\":").Append(Q(material.Id)).Append(",\"name\":").Append(Q(material.Name));
-                sb.Append(",\"color\":").Append(Q(material.Color)).Append(",\"texture\":").Append(Q(material.Texture));
-                sb.Append(",\"textureName\":").Append(Q(material.Texture == null ? "" : Path.GetFileName(material.Texture)));
-                sb.Append(",\"textureMissing\":").Append(B(material.Texture != null && !File.Exists(material.Texture)));
+                sb.Append(",\"color\":").Append(Q(material.Color));
                 sb.Append(",\"repeat\":").Append(N(material.Repeat)).Append(",\"roughness\":").Append(N(material.Roughness));
                 sb.Append(",\"metallic\":").Append(N(material.Metallic)).Append(",\"opacity\":").Append(N(material.Opacity));
                 sb.Append(",\"maps\":{");
                 var maps = new (string Key, string? Path)[]
                 {
+                    ("base", material.Texture),
                     ("normal", material.NormalTexture),
                     ("roughness", material.RoughnessTexture),
                     ("metallic", material.MetallicTexture),
@@ -306,9 +316,14 @@ public partial class AppController
         if (options.SimulateFrames > 0)
         {
             // Startup simulation runs before the window exists, so the avatar is built right here.
-            _avatar = _workspace.Document.Avatar.Kind == AvatarKind.MakeHuman
-                ? Seamstress.Core.Simulation.Avatar.FromMakeHumanBase(_settings.MakeHumanBaseMesh, _workspace.Document.Avatar)
-                : Seamstress.Core.Simulation.Avatar.CreateMannequin();
+            _avatar = _workspace.Document.Avatar.Kind switch
+            {
+                AvatarKind.MakeHuman when File.Exists(_settings.MakeHumanBaseMesh)
+                    => Seamstress.Core.Simulation.Avatar.FromMakeHumanBase(_settings.MakeHumanBaseMesh, _workspace.Document.Avatar),
+                AvatarKind.CustomObj when _workspace.Document.Avatar.Path is { } path && File.Exists(path)
+                    => Seamstress.Core.Simulation.Avatar.FromObj(path, _workspace.Document.Avatar.Scale),
+                _ => Seamstress.Core.Simulation.Avatar.CreateMannequin(),
+            };
             _avatarKey = AvatarKeyFor(_workspace.Document.Avatar);
         }
         foreach (string template in options.Templates)

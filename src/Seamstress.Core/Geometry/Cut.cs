@@ -391,26 +391,7 @@ public static class Cut
     }
 
     private static bool Valid(Shape shape)
-    {
-        var outer = Outline.Flatten(new PatternPiece { Points = shape.Outline });
-        if (shape.Outline.Count < 3 || !Outline.IsSimple(outer) || Outline.SignedArea(outer) <= 1e-4f)
-            return false;
-        var holes = Outline.FlattenHoles(new PatternPiece { Points = shape.Outline, Holes = shape.Holes });
-        for (int i = 0; i < shape.Holes.Count; i++)
-        {
-            var hole = holes[i];
-            if (shape.Holes[i].Count < 3 || !Outline.IsSimple(hole) || Outline.SignedArea(hole) >= -1e-4f)
-                return false;
-            if (!Outline.Contains(outer, hole[0]) || Outline.Crosses(hole, outer))
-                return false;
-            for (int j = 0; j < i; j++)
-            {
-                if (Outline.Crosses(hole, holes[j]) || Outline.Contains(hole, holes[j][0]) || Outline.Contains(holes[j], hole[0]))
-                    return false;
-            }
-        }
-        return true;
-    }
+        => Outline.IsValidShape(new PatternPiece { Points = shape.Outline, Holes = shape.Holes }, 1e-4f);
 
     private static float CycleArea(List<int> cycle, List<HalfEdge> edges)
     {

@@ -38,9 +38,6 @@ public sealed partial class ClothSolver
     // Within one piece, cloth closer than this in the flat pattern (cm) is held apart by the fabric itself.
     private const float SamePieceRestDistance = 5f;
 
-    /// <summary>Number of particle-triangle pairs currently being watched.</summary>
-    public int ContactCount => _contactCount;
-
     /// <summary>
     /// Records which particles are neighbours in the sewn-together surface. A particle never collides with triangles
     /// within two edges of it: those are held apart by the cloth itself.
@@ -131,6 +128,7 @@ public sealed partial class ClothSolver
         int triCount = _tris.Length / 3;
         if (triCount == 0)
             return;
+        Array.Clear(_triStamp);
 
         float cell = MathF.Max(0.04f, margin);
         float inv = 1f / cell;

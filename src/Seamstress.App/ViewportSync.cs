@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using System.Text.Json;
 using Seamstress.Core.Editing;
 using Seamstress.Core.Geometry;
 using Seamstress.Core.IO;
@@ -23,6 +24,7 @@ internal sealed class ViewportSync : IDisposable
         public string Url = "";
         public string NormalKey = "";
         public Vector3[]? Normals;
+        public int[]? ShownTriangles;
         public Mesher.ShellTopology? Shell;
         public Vector3[]? ShellPositions;
         public Vector3[]? ShellNormals;
@@ -32,6 +34,7 @@ internal sealed class ViewportSync : IDisposable
     private readonly string _folder;
     private readonly Dictionary<string, Entry> _entries = new();
     private readonly Queue<string> _seamFiles = new();
+    private readonly Queue<string> _avatarFiles = new();
     private int _generation;
     private string _seamUrl = "";
     private Avatar? _avatar;
@@ -149,13 +152,16 @@ internal sealed class ViewportSync : IDisposable
         return ToUrl(file);
     }
 
-    private static void RemoveStaleFolders(string root)
+    private static void RemoveStaleFolders(string root) => RemoveStaleFolders(root, "seamstress-");
+
+    /// <summary>Deletes process-owned scratch folders left behind by processes that have exited.</summary>
+    internal static void RemoveStaleFolders(string root, string prefix)
     {
         try
         {
-            foreach (string dir in Directory.GetDirectories(root, "seamstress-*"))
+            foreach (string dir in Directory.GetDirectories(root, prefix + "*"))
             {
-                string suffix = Path.GetFileName(dir)["seamstress-".Length..];
+                string suffix = Path.GetFileName(dir)[prefix.Length..];
                 if (!int.TryParse(suffix, out int pid))
                     continue;
                 bool alive;
@@ -167,11 +173,30 @@ internal sealed class ViewportSync : IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Left-over viewport files from an earlier run are harmless.
+            // Left-over scratch files from an earlier run are harmless.
         }
     }
 
     public static string ToUrl(string path) => new Uri(path).AbsoluteUri;
+
+    private static string TextureUrl(string? path) => !string.IsNullOrEmpty(path) && File.Exists(path) ? ToUrl(path) : "";
+
+    private static void AppendWireEdges(ReadOnlySpan<int> face, Vector3[] positions, Vector3[] normals, float lift,
+        HashSet<long> drawn, List<Vector3> lines)
+    {
+        for (int k = 0; k < face.Length; k++)
+        {
+            int a = face[k], b = face[(k + 1) % face.Length];
+            if (!drawn.Add(a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a))
+                continue;
+            for (int side = 0; side < 2; side++)
+            {
+                float offset = (side == 0 ? 1f : -1f) * lift;
+                lines.Add(positions[a] + normals[a] * offset);
+                lines.Add(positions[b] + normals[b] * offset);
+            }
+        }
+    }
 
     private string NextFile(string prefix, Queue<string> history)
     {
@@ -186,14 +211,14 @@ internal sealed class ViewportSync : IDisposable
         return file;
     }
 
-    public string AvatarUrl(Avatar? avatar)
+    private string AvatarUrl(Avatar? avatar)
     {
         if (ReferenceEquals(avatar, _avatar))
             return _avatarUrl;
         _avatar = avatar;
         if (avatar == null)
             return _avatarUrl = "";
-        string file = Path.Combine(_folder, $"avatar_{++_generation}.mesh");
+        string file = NextFile("avatar", _avatarFiles);
         QtMesh.WriteTriangles(file, avatar.Mesh.Positions, Mesher.ComputeNormals(avatar.Mesh.Positions, avatar.Mesh.Triangles), null, avatar.Mesh.Triangles);
         return _avatarUrl = ToUrl(file);
     }
@@ -211,6 +236,8 @@ internal sealed class ViewportSync : IDisposable
         var wireLines = ShowWire ? new List<Vector3>() : null;
         var pins = new List<Vector3>();
         var pinSelection = new List<Vector3>();
+        var materials = doc.Materials.ToDictionary(m => m.Id);
+        var materialFields = new Dictionary<FabricMaterial, string>();
 
         foreach (var garment in doc.Garments)
         {
@@ -218,11 +245,12 @@ internal sealed class ViewportSync : IDisposable
                 continue;
             var mesh = workspace.MeshFor(garment);
             var layout = UvLayout.For(garment);
+            var piecesById = garment.Pieces.ToDictionary(p => p.Id);
             var positions = new Vector3[mesh.Pieces.Count][];
             var normals = new Vector3[mesh.Pieces.Count][];
             for (int i = 0; i < mesh.Pieces.Count; i++)
             {
-                var piece = garment.FindPiece(mesh.Pieces[i].PieceId)!;
+                var piece = piecesById[mesh.Pieces[i].PieceId];
                 positions[i] = Mesher.CurrentPositions(piece, mesh.Pieces[i]);
                 if (!_entries.TryGetValue(piece.Id, out var entry))
                     _entries[piece.Id] = entry = new Entry();
@@ -231,8 +259,9 @@ internal sealed class ViewportSync : IDisposable
                 {
                     entry.Normals = new Vector3[positions[i].Length];
                     entry.NormalKey = normalKey;
+                    entry.ShownTriangles = piece.FlipNormals ? mesh.Pieces[i].ShownTriangles(true) : mesh.Pieces[i].Triangles;
                 }
-                Mesher.ComputeNormals(positions[i], mesh.Pieces[i].ShownTriangles(piece.FlipNormals), entry.Normals);
+                Mesher.ComputeNormals(positions[i], entry.ShownTriangles!, entry.Normals);
                 normals[i] = entry.Normals;
             }
             // Shade across closed seams as one surface; draw a thread for stitches that are still apart.
@@ -254,18 +283,17 @@ internal sealed class ViewportSync : IDisposable
                 }
                 else
                 {
-                    var pa = garment.FindPiece(mesh.Pieces[stitch.PieceA].PieceId)!;
-                    var pb = garment.FindPiece(mesh.Pieces[stitch.PieceB].PieceId)!;
+                    var pa = piecesById[mesh.Pieces[stitch.PieceA].PieceId];
+                    var pb = piecesById[mesh.Pieces[stitch.PieceB].PieceId];
                     if (Workspace.IsEffectivelyVisible(garment, pa) && Workspace.IsEffectivelyVisible(garment, pb))
                     {
                         var na = normals[stitch.PieceA][stitch.VertexA];
                         var nb = normals[stitch.PieceB][stitch.VertexB];
-                        float ha = garment.ShownThicknessMm * 0.0005f + 0.001f;
-                        float hb = garment.ShownThicknessMm * 0.0005f + 0.001f;
-                        seamLines.Add(a + na * ha);
-                        seamLines.Add(b + nb * hb);
-                        seamLines.Add(a - na * ha);
-                        seamLines.Add(b - nb * hb);
+                        float lift = garment.ShownThicknessMm * 0.0005f + 0.001f;
+                        seamLines.Add(a + na * lift);
+                        seamLines.Add(b + nb * lift);
+                        seamLines.Add(a - na * lift);
+                        seamLines.Add(b - nb * lift);
                     }
                 }
             }
@@ -273,7 +301,7 @@ internal sealed class ViewportSync : IDisposable
             for (int i = 0; i < mesh.Pieces.Count; i++)
             {
                 var pieceMesh = mesh.Pieces[i];
-                var piece = garment.FindPiece(pieceMesh.PieceId)!;
+                var piece = piecesById[pieceMesh.PieceId];
                 if (!Workspace.IsEffectivelyVisible(garment, piece) || pieceMesh.TriangleCount == 0)
                     continue;
                 seen.Add(piece.Id);
@@ -305,20 +333,17 @@ internal sealed class ViewportSync : IDisposable
                 {
                     // Face outlines, lifted a hair off the surface on both sides so they are not hidden by it.
                     var drawn = new HashSet<long>();
-                    foreach (var face in pieceMesh.Faces())
+                    float wireLift = halfThickness + 0.0008f;
+                    if (pieceMesh.Polygons != null)
                     {
-                        for (int k = 0; k < face.Length; k++)
-                        {
-                            int a = face[k], b = face[(k + 1) % face.Length];
-                            if (!drawn.Add(a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a))
-                                continue;
-                            foreach (float side in new[] { 1f, -1f })
-                            {
-                                float lift = side * (halfThickness + 0.0008f);
-                                wireLines.Add(positions[i][a] + normals[i][a] * lift);
-                                wireLines.Add(positions[i][b] + normals[i][b] * lift);
-                            }
-                        }
+                        foreach (var polygon in pieceMesh.Polygons)
+                            AppendWireEdges(polygon, positions[i], normals[i], wireLift, drawn, wireLines);
+                    }
+                    else
+                    {
+                        var triangles = pieceMesh.Triangles;
+                        for (int t = 0; t < triangles.Length; t += 3)
+                            AppendWireEdges(triangles.AsSpan(t, 3), positions[i], normals[i], wireLift, drawn, wireLines);
                     }
                 }
                 if (!_entries.TryGetValue(piece.Id, out var entry))
@@ -345,7 +370,7 @@ internal sealed class ViewportSync : IDisposable
                     if (topologyChanged)
                     {
                         entry.Shell = Mesher.BuildShellTopology(layout.Map(piece, pieceMesh),
-                            pieceMesh.ShownTriangles(piece.FlipNormals), halfThickness * 2f);
+                            entry.ShownTriangles ?? pieceMesh.ShownTriangles(piece.FlipNormals), halfThickness * 2f);
                         entry.ShellPositions = new Vector3[entry.Shell.VertexCount];
                         entry.ShellNormals = new Vector3[entry.Shell.VertexCount];
                     }
@@ -361,22 +386,28 @@ internal sealed class ViewportSync : IDisposable
                     anyChanged = true;
                 }
 
-                var material = doc.FindMaterial(piece.MaterialId) ?? Seamstress.Core.IO.ExportScene.DefaultMaterial;
+                var material = piece.MaterialId != null && materials.TryGetValue(piece.MaterialId, out var found)
+                    ? found : ExportScene.DefaultMaterial;
                 if (!first)
                     sb.Append(',');
                 first = false;
-                sb.Append("{\"id\":\"").Append(piece.Id).Append("\",\"source\":\"").Append(entry.Url).Append('"');
-                sb.Append(",\"color\":\"").Append(material.Color).Append('"');
-                string texture = !string.IsNullOrEmpty(material.Texture) && File.Exists(material.Texture) ? ToUrl(material.Texture) : "";
-                sb.Append(",\"texture\":").Append(System.Text.Json.JsonSerializer.Serialize(texture));
-                sb.Append(inv, $",\"repeat\":{material.Repeat:0.####},\"roughness\":{material.Roughness:0.###},\"metallic\":{material.Metallic:0.###},\"opacity\":{material.Opacity:0.###}");
-                string TextureUrl(string? path) => !string.IsNullOrEmpty(path) && File.Exists(path) ? ToUrl(path) : "";
-                sb.Append(",\"normalMap\":").Append(System.Text.Json.JsonSerializer.Serialize(TextureUrl(material.NormalTexture)));
-                sb.Append(",\"roughnessMap\":").Append(System.Text.Json.JsonSerializer.Serialize(TextureUrl(material.RoughnessTexture)));
-                sb.Append(",\"metallicMap\":").Append(System.Text.Json.JsonSerializer.Serialize(TextureUrl(material.MetallicTexture)));
-                sb.Append(",\"opacityMap\":").Append(System.Text.Json.JsonSerializer.Serialize(TextureUrl(material.OpacityTexture)));
-                sb.Append(",\"baseAlpha\":").Append(TextureHasAlpha(material.Texture) ? "true" : "false");
-                sb.Append(",\"opacityAlpha\":").Append(TextureHasAlpha(material.OpacityTexture) ? "true" : "false");
+                sb.Append("{\"id\":").Append(JsonSerializer.Serialize(piece.Id))
+                  .Append(",\"source\":").Append(JsonSerializer.Serialize(entry.Url));
+                if (!materialFields.TryGetValue(material, out var fields))
+                {
+                    var fieldsBuilder = new StringBuilder();
+                    fieldsBuilder.Append(",\"color\":").Append(JsonSerializer.Serialize(material.Color));
+                    fieldsBuilder.Append(",\"texture\":").Append(JsonSerializer.Serialize(TextureUrl(material.Texture)));
+                    fieldsBuilder.Append(inv, $",\"repeat\":{material.Repeat:0.####},\"roughness\":{material.Roughness:0.###},\"metallic\":{material.Metallic:0.###},\"opacity\":{material.Opacity:0.###}");
+                    fieldsBuilder.Append(",\"normalMap\":").Append(JsonSerializer.Serialize(TextureUrl(material.NormalTexture)));
+                    fieldsBuilder.Append(",\"roughnessMap\":").Append(JsonSerializer.Serialize(TextureUrl(material.RoughnessTexture)));
+                    fieldsBuilder.Append(",\"metallicMap\":").Append(JsonSerializer.Serialize(TextureUrl(material.MetallicTexture)));
+                    fieldsBuilder.Append(",\"opacityMap\":").Append(JsonSerializer.Serialize(TextureUrl(material.OpacityTexture)));
+                    fieldsBuilder.Append(",\"baseAlpha\":").Append(TextureHasAlpha(material.Texture) ? "true" : "false");
+                    fieldsBuilder.Append(",\"opacityAlpha\":").Append(TextureHasAlpha(material.OpacityTexture) ? "true" : "false");
+                    materialFields[material] = fields = fieldsBuilder.ToString();
+                }
+                sb.Append(fields);
                 sb.Append(",\"selected\":").Append(workspace.SelectedPieces.Contains(piece.Id) ? "true" : "false");
                 sb.Append('}');
             }
@@ -421,19 +452,19 @@ internal sealed class ViewportSync : IDisposable
         WriteMarkers("pins", pins, _pinFiles, ref _pinHash, ref _pinUrl);
         WriteMarkers("pin_selection", pinSelection, _pinSelectionFiles, ref _pinSelectionHash, ref _pinSelectionUrl);
 
-        sb.Append("],\"seams\":\"").Append(_seamUrl).Append('"');
-        sb.Append(",\"wire\":\"").Append(_wireUrl).Append('"');
-        sb.Append(",\"pins\":\"").Append(_pinUrl).Append('"');
-        sb.Append(",\"pinSelection\":\"").Append(_pinSelectionUrl).Append('"');
+        sb.Append("],\"seams\":").Append(JsonSerializer.Serialize(_seamUrl));
+        sb.Append(",\"wire\":").Append(JsonSerializer.Serialize(_wireUrl));
+        sb.Append(",\"pins\":").Append(JsonSerializer.Serialize(_pinUrl));
+        sb.Append(",\"pinSelection\":").Append(JsonSerializer.Serialize(_pinSelectionUrl));
         sb.Append(",\"colliders\":[");
         for (int i = 0; i < doc.Colliders.Count; i++)
         {
             var form = doc.Colliders[i];
             if (i > 0)
                 sb.Append(',');
-            sb.Append("{\"id\":").Append(System.Text.Json.JsonSerializer.Serialize(form.Id));
-            sb.Append(",\"name\":").Append(System.Text.Json.JsonSerializer.Serialize(form.Name));
-            sb.Append(",\"shape\":").Append(System.Text.Json.JsonSerializer.Serialize(form.Shape.ToString()));
+            sb.Append("{\"id\":").Append(JsonSerializer.Serialize(form.Id));
+            sb.Append(",\"name\":").Append(JsonSerializer.Serialize(form.Name));
+            sb.Append(",\"shape\":").Append(JsonSerializer.Serialize(form.Shape.ToString()));
             sb.Append(",\"visible\":").Append(form.Visible ? "true" : "false");
             sb.Append(",\"collides\":").Append(form.Collides ? "true" : "false");
             sb.Append(",\"selected\":").Append(form.Id == workspace.SelectedColliderId ? "true" : "false");
@@ -446,10 +477,13 @@ internal sealed class ViewportSync : IDisposable
         sb.Append(']');
         if (workspace.SelectionCentre() is { } centre)
             sb.Append(inv, $",\"gizmo\":[{centre.X:0.#####},{centre.Y:0.#####},{centre.Z:0.#####}]");
-        sb.Append(",\"avatar\":\"").Append(AvatarUrl(avatar)).Append('"');
+        sb.Append(",\"avatar\":").Append(JsonSerializer.Serialize(AvatarUrl(avatar)));
         sb.Append('}');
         return sb.ToString();
     }
+
+    private static readonly int[] MarkerCorners =
+        { 0, 2, 1, 0, 4, 2, 0, 3, 4, 0, 1, 3, 5, 1, 2, 5, 2, 4, 5, 4, 3, 5, 3, 1 };
 
     /// <summary>Small octahedra at the given points; the file is only rewritten when the points move.</summary>
     private void WriteMarkers(string prefix, List<Vector3> centres, Queue<string> history, ref int lastHash, ref string url)
@@ -479,7 +513,7 @@ internal sealed class ViewportSync : IDisposable
             for (int k = 0; k < 6; k++)
                 positions[vertex + k] = centres[i] + directions[k] * radius;
             int triangle = i * 24;
-            foreach (int corner in new[] { 0, 2, 1, 0, 4, 2, 0, 3, 4, 0, 1, 3, 5, 1, 2, 5, 2, 4, 5, 4, 3, 5, 3, 1 })
+            foreach (int corner in MarkerCorners)
                 triangles[triangle++] = vertex + corner;
         }
         string file = NextFile(prefix, history);

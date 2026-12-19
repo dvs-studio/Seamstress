@@ -24,33 +24,15 @@ public static class ImageSize
 
     public static (int Width, int Height)? TryRead(Stream stream)
     {
-        // JPEG headers can sit behind a large EXIF block; a megabyte is plenty and bounds corrupt files.
-        const int limit = 1 << 20;
-        var buffer = new byte[limit];
-        int length = 0;
-        while (length < buffer.Length)
-        {
-            int read = stream.Read(buffer, length, buffer.Length - length);
-            if (read <= 0)
-                break;
-            length += read;
-        }
-        var data = new ReadOnlySpan<byte>(buffer, 0, length);
-
-        (int, int)? size = data.Length >= 24 && data[..8].SequenceEqual(PngSignature) ? Png(data)
-            : data.Length >= 10 && (data[..6].SequenceEqual(Gif87) || data[..6].SequenceEqual(Gif89)) ? Gif(data)
-            : data.Length >= 26 && data[0] == 'B' && data[1] == 'M' ? Bmp(data)
-            : data.Length >= 30 && data[..4].SequenceEqual(Riff) && data[8..12].SequenceEqual(WebpMagic) ? Webp(data)
+        var data = ImageHeader.Read(stream);
+        (int, int)? size = data.Length >= 24 && ImageHeader.IsPng(data) ? Png(data)
+            : data.Length >= 10 && ImageHeader.IsGif(data) ? Gif(data)
+            : data.Length >= 26 && ImageHeader.IsBmp(data) ? Bmp(data)
+            : data.Length >= 30 && ImageHeader.IsWebp(data) ? Webp(data)
             : Jpeg(data);
         return size is { } value && value.Item1 > 0 && value.Item2 > 0 && value.Item1 <= 200000 && value.Item2 <= 200000
             ? value : null;
     }
-
-    private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
-    private static readonly byte[] Gif87 = "GIF87a"u8.ToArray();
-    private static readonly byte[] Gif89 = "GIF89a"u8.ToArray();
-    private static readonly byte[] Riff = "RIFF"u8.ToArray();
-    private static readonly byte[] WebpMagic = "WEBP"u8.ToArray();
 
     private static (int, int)? Png(ReadOnlySpan<byte> data)
         => data[12] == 'I' && data[13] == 'H' && data[14] == 'D' && data[15] == 'R'
@@ -119,7 +101,7 @@ public static class ImageSize
             string chunk = System.Text.Encoding.ASCII.GetString(data.Slice(offset, 4));
             int size = BinaryPrimitives.ReadInt32LittleEndian(data[(offset + 4)..]);
             int start = offset + 8;
-            if (size < 0 || start + size > data.Length)
+            if (size < 0 || (long)start + size > data.Length)
                 return null;
             var payload = data.Slice(start, size);
             switch (chunk)

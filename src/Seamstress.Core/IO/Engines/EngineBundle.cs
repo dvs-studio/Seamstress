@@ -31,4 +31,7 @@ internal static class EngineBundle
     public static int TriangleCount(ExportScene scene) => scene.Meshes.Sum(m => m.TriangleCount);
 
     public static int FaceCount(ExportScene scene) => scene.Meshes.Sum(m => m.FaceCount);
+
+    public static EngineExportResult Result(EngineTarget target, string outputPath, IReadOnlyList<string> files, ExportScene scene)
+        => new(target, outputPath, files, scene.Meshes.Count, TriangleCount(scene), FaceCount(scene));
 }

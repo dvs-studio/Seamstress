@@ -9,13 +9,6 @@ namespace Seamstress.Core.IO;
 /// </summary>
 public static class ImageAlpha
 {
-    /// <summary>PNG chunks such as tRNS can sit behind metadata, so a megabyte of header is plenty.</summary>
-    private const int Limit = 1 << 20;
-
-    private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
-    private static readonly byte[] Riff = "RIFF"u8.ToArray();
-    private static readonly byte[] WebpMagic = "WEBP"u8.ToArray();
-
     public static bool HasAlpha(string? path)
     {
         if (string.IsNullOrEmpty(path))
@@ -33,25 +26,17 @@ public static class ImageAlpha
 
     public static bool HasAlpha(Stream stream)
     {
-        var buffer = new byte[Limit];
-        int length = 0;
-        while (length < buffer.Length)
-        {
-            int read = stream.Read(buffer, length, buffer.Length - length);
-            if (read <= 0)
-                break;
-            length += read;
-        }
-        var data = new ReadOnlySpan<byte>(buffer, 0, length);
-
-        return data.Length >= 26 && data[..8].SequenceEqual(PngSignature) ? Png(data)
-            : data.Length >= 30 && data[..4].SequenceEqual(Riff) && data[8..12].SequenceEqual(WebpMagic) ? Webp(data)
-            : data.Length >= 30 && data[0] == 'B' && data[1] == 'M' ? Bmp(data)
+        var data = ImageHeader.Read(stream);
+        return data.Length >= 26 && ImageHeader.IsPng(data) ? Png(data)
+            : data.Length >= 30 && ImageHeader.IsWebp(data) ? Webp(data)
+            : data.Length >= 30 && ImageHeader.IsBmp(data) ? Bmp(data)
             : false;
     }
 
     private static bool Png(ReadOnlySpan<byte> data)
     {
+        if (data[12] != 'I' || data[13] != 'H' || data[14] != 'D' || data[15] != 'R')
+            return false;
         // IHDR: width (4), height (4), bit depth (1), colour type (1).
         byte colorType = data[25];
         if (colorType is 4 or 6)
@@ -82,7 +67,7 @@ public static class ImageAlpha
             string chunk = Encoding.ASCII.GetString(data.Slice(offset, 4));
             int size = BinaryPrimitives.ReadInt32LittleEndian(data[(offset + 4)..]);
             int start = offset + 8;
-            if (size < 0 || start + size > data.Length)
+            if (size < 0 || (long)start + size > data.Length)
                 return false;
             var payload = data.Slice(start, size);
             switch (chunk)

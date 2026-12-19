@@ -133,25 +133,25 @@ Item {
                                    qw: c.qw, qx: c.qx, qy: c.qy, qz: c.qz,
                                    sx: c.sx, sy: c.sy, sz: c.sz })
         const wanted = data.models
+        const wantedIds = {}
+        for (const m of wanted)
+            wantedIds[m.id] = true
         // Update rows in place so unchanged pieces keep their GPU buffers.
         for (let i = pieceModel.count - 1; i >= 0; i--) {
-            if (!wanted.some(m => m.id === pieceModel.get(i).pid))
+            if (!wantedIds[pieceModel.get(i).pid])
                 pieceModel.remove(i)
         }
+        const rowById = {}
+        for (let i = 0; i < pieceModel.count; i++)
+            rowById[pieceModel.get(i).pid] = i
         for (const m of wanted) {
             const row = { pid: m.id, meshUrl: m.source, tint: m.color, tex: m.texture, rep: m.repeat,
                           rough: m.roughness, metal: m.metallic, alpha: m.opacity, sel: m.selected,
                           normalTex: m.normalMap, roughTex: m.roughnessMap, metalTex: m.metallicMap,
                           opacityTex: m.opacityMap, baseAlpha: m.baseAlpha, opacityAlpha: m.opacityAlpha }
-            let found = false
-            for (let i = 0; i < pieceModel.count; i++) {
-                if (pieceModel.get(i).pid === m.id) {
-                    pieceModel.set(i, row)
-                    found = true
-                    break
-                }
-            }
-            if (!found)
+            if (m.id in rowById)
+                pieceModel.set(rowById[m.id], row)
+            else
                 pieceModel.append(row)
         }
     }
@@ -326,7 +326,6 @@ Item {
         }
 
         Node {
-            id: pivot
             position: root.target
             eulerRotation: Qt.vector3d(root.pitch, root.yaw, 0)
             PerspectiveCamera {
@@ -641,8 +640,9 @@ Item {
         anchors.fill: parent
         visible: root.rulerPlaced && root.measuring
         renderStrategy: Canvas.Cooperative
-        readonly property var cameraState: [root.yaw, root.pitch, root.distance, root.target, root.orthographic, width, height]
-        onCameraStateChanged: Qt.callLater(requestPaint)
+        readonly property var cameraState: [root.yaw, root.pitch, root.distance, root.target, root.orthographic, width, height,
+                                            App.imperial, App.themeAnnotation, App.themeAnnotationFill]
+        onCameraStateChanged: if (visible) Qt.callLater(requestPaint)
         onVisibleChanged: if (visible) requestPaint()
         onPaint: {
             const ctx = getContext("2d")
@@ -677,7 +677,7 @@ Item {
         visible: mouse.mode === 7 && mouse.ripPoints.length > 1
         renderStrategy: Canvas.Cooperative
         readonly property var cameraState: [root.yaw, root.pitch, root.distance, root.target, root.orthographic, width, height]
-        onCameraStateChanged: Qt.callLater(requestPaint)
+        onCameraStateChanged: if (visible) Qt.callLater(requestPaint)
         onVisibleChanged: if (visible) requestPaint()
         onPaint: {
             const ctx = getContext("2d")
@@ -713,8 +713,9 @@ Item {
         readonly property var ringState: [root.pinchRadiusCm, root.yaw, root.pitch, root.distance, root.target,
                                           root.orthographic, width, height, mouse.pinchRingCentre, App.imperial,
                                           App.pinchSymmetry, App.pinchSymmetryX, App.pinchSymmetryY,
-                                          App.pinchSymmetryZ, mouse.pinchMirrorPlaneY]
-        onRingStateChanged: Qt.callLater(requestPaint)
+                                          App.pinchSymmetryZ, mouse.pinchMirrorPlaneY,
+                                          App.themeAnnotation, App.themeAnnotationFill]
+        onRingStateChanged: if (visible) Qt.callLater(requestPaint)
         onVisibleChanged: if (visible) requestPaint()
         onPaint: {
             const ctx = getContext("2d")
@@ -766,7 +767,6 @@ Item {
 
     // The box dragged with the pin brush, over the scene.
     Rectangle {
-        id: pinBox
         visible: mouse.pinDragging && mouse.mode === 6
         x: Math.min(mouse.pressX, mouse.lastX)
         y: Math.min(mouse.pressY, mouse.lastY)
@@ -808,7 +808,6 @@ Item {
         property string activePart: ""
         property real pressX: 0
         property real pressY: 0
-        property real startAngle: 0
         property real turned: 0
         property real lastAngle: 0
 
@@ -989,18 +988,22 @@ Item {
                 // stroke that starts or ends in empty space still picks up the cloth it crosses.
                 const dx = e.x - ripLastX, dy = e.y - ripLastY
                 const count = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 6))
+                const points = ripPoints.slice()
+                const originalLength = points.length
                 for (let i = 1; i <= count; i++) {
                     const hit = view.pick(ripLastX + dx * i / count, ripLastY + dy * i / count)
                     if (hit.objectHit && hit.objectHit.pid) {
                         if (ripPieceId === "")
                             ripPieceId = hit.objectHit.pid
                         if (hit.objectHit.pid === ripPieceId) {
-                            const last = ripPoints.length > 0 ? ripPoints[ripPoints.length - 1] : null
+                            const last = points.length > 0 ? points[points.length - 1] : null
                             if (last === null || hit.scenePosition.minus(last).length() > 0.002)
-                                ripPoints = ripPoints.concat([hit.scenePosition])
+                                points.push(hit.scenePosition)
                         }
                     }
                 }
+                if (points.length !== originalLength)
+                    ripPoints = points
                 ripLastX = e.x
                 ripLastY = e.y
                 ripCanvas.requestPaint()
@@ -1269,7 +1272,6 @@ Item {
 
     // Symmetry options, shown while Pinch is active. Every combination of the checked axes gets a mirrored hand.
     Rectangle {
-        id: pinchSymmetryPanel
         visible: root.pinchMode
         anchors { top: viewButtons.bottom; right: viewButtons.right; topMargin: 5 }
         implicitWidth: pinchSymmetryRow.implicitWidth + 16

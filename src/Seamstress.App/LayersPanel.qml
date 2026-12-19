@@ -157,7 +157,6 @@ Pane {
                     Drag.active: rowMouse.drag.active || gripMouse.drag.active
                     Drag.source: row
                     Drag.keys: ["seamstress-layer"]
-                    Drag.mimeData: ({ "application/x-seamstress-layer": row.modelData.id })
                     Drag.hotSpot.x: row.grabX
                     Drag.hotSpot.y: row.grabY
                 }
@@ -291,7 +290,6 @@ Pane {
                         opacity: row.modelData.visible ? 1 : 0.45
                     }
                     TextField {
-                        id: nameEdit
                         visible: root.editingId === row.modelData.id
                         Layout.fillWidth: true
                         implicitHeight: 22

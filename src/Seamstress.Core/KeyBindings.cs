@@ -127,23 +127,7 @@ public static class KeyBindings
         if (key.Length == 0)
             return "";
         // The last part is the key itself, which may be "+" ("Ctrl++").
-        string main;
-        string rest;
-        if (key.EndsWith("++"))
-        {
-            main = "+";
-            rest = key[..^2];
-        }
-        else if (key == "+")
-        {
-            return "+";
-        }
-        else
-        {
-            int split = key.LastIndexOf('+');
-            main = key[(split + 1)..];
-            rest = split < 0 ? "" : key[..split];
-        }
+        Split(key, out string rest, out string main);
         var modifiers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string part in rest.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {

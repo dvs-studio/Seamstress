@@ -20,8 +20,6 @@ public sealed class PieceMesh
     /// <summary>For each internal line, its vertices in order.</summary>
     public Dictionary<string, int[]> InternalChains { get; init; } = new();
 
-    public required int BoundaryCount { get; init; }
-
     /// <summary>
     /// Faces as they are shown and exported: quads and triangles when the garment uses quad topology, otherwise null
     /// (the faces are simply <see cref="Triangles"/>). Each quad is two triangles of the simulation mesh, so
@@ -440,7 +438,6 @@ public static class Mesher
             Triangles = triangles.ToArray(),
             EdgeChains = chains,
             InternalChains = internalChains,
-            BoundaryCount = boundaryCount,
             Polygons = quads ? PairIntoQuads(pointArray, triangles, constrainedEdges) : null,
             Key = Fingerprint(pointArray, triangles.Count),
         };

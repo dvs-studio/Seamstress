@@ -581,7 +581,6 @@ ApplicationWindow {
                     ToolTip.text: tr("Off: only the active garment (and garments linked with ⇄) is simulated.\nOn: every visible garment is simulated.")
                 }
                 Button {
-                    id: simulateButton
                     text: App.simulating ? "■  " + tr("Stop") : "▶  " + tr("Simulate")
                     implicitWidth: 120
                     highlighted: true
@@ -1006,7 +1005,6 @@ ApplicationWindow {
     // through to the tools and panels below. The command runs on release so a command that opens a dialog cannot
     // receive the same click. Wheel gestures belong to the viewports.
     MouseArea {
-        id: globalMouseShortcuts
         anchors.fill: parent
         z: 1000
         acceptedButtons: window.globalMouseMask

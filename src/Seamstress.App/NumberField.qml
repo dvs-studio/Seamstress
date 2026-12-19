@@ -13,7 +13,6 @@ TextField {
     property real from: -1e9
     property real to: 1e9
     property bool live: false
-    readonly property bool dragging: scrub.dragging
     signal edited(real value)
 
     selectByMouse: true

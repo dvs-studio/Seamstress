@@ -19,13 +19,7 @@ internal static class GodotExporter
         string readmePath = Path.Combine(bundleFolder, "README.md");
         files.Add(EngineBundle.WriteText(readmePath, BuildReadme(scene, bundleName)));
 
-        return new EngineExportResult(
-            EngineTarget.Godot,
-            bundleFolder,
-            files,
-            scene.Meshes.Count,
-            EngineBundle.TriangleCount(scene),
-            EngineBundle.FaceCount(scene));
+        return EngineBundle.Result(EngineTarget.Godot, bundleFolder, files, scene);
     }
 
     private static string BuildScene(string bundleName)

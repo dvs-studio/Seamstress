@@ -33,13 +33,7 @@ internal static class O3deExporter
         string readmePath = Path.Combine(bundleFolder, "README.md");
         files.Add(EngineBundle.WriteText(readmePath, BuildReadme(scene, bundleName)));
 
-        return new EngineExportResult(
-            EngineTarget.O3de,
-            bundleFolder,
-            files,
-            scene.Meshes.Count,
-            EngineBundle.TriangleCount(scene),
-            EngineBundle.FaceCount(scene));
+        return EngineBundle.Result(EngineTarget.O3de, bundleFolder, files, scene);
     }
 
     private static string BuildMaterial(FabricMaterial material, EngineTexturePlan textures)
@@ -51,9 +45,9 @@ internal static class O3deExporter
         {
             ["baseColor.color"] = new JsonArray
             {
-                JsonValue.Create(Linear(r)),
-                JsonValue.Create(Linear(g)),
-                JsonValue.Create(Linear(b)),
+                JsonValue.Create(ExportScene.SrgbToLinear(r)),
+                JsonValue.Create(ExportScene.SrgbToLinear(g)),
+                JsonValue.Create(ExportScene.SrgbToLinear(b)),
                 JsonValue.Create(1.0f),
             },
             ["metallic.factor"] = JsonValue.Create(material.Metallic),
@@ -147,7 +141,4 @@ internal static class O3deExporter
         return sb.ToString();
     }
 
-    /// <summary>O3DE stores colours linearly; the document colour is sRGB.</summary>
-    private static float Linear(float srgb)
-        => srgb <= 0.04045f ? srgb / 12.92f : MathF.Pow((srgb + 0.055f) / 1.055f, 2.4f);
 }
