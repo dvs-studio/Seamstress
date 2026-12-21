@@ -18,8 +18,18 @@ The Linux and Linux ARM64 jobs succeeded. A previous Windows run
 ([50218523512](https://github.com/dvs-studio/Seamstress/actions/runs/50218523512))
 also stopped on the Qt 6.11.3 metadata lookup. This is a dependency-discovery /
 download failure, not evidence of a source compile error. Windows execution
-was not available in this environment, so a green Windows rerun is still
-needed to verify the external Qt repository and packaging.
+was not available locally, so the updated Windows workflow was manually
+dispatched on GitHub as run
+[50717879238](https://github.com/dvs-studio/Seamstress/actions/runs/50717879238).
+Both architectures resolved Qt 6.12.0, retried three times, and failed at the
+same missing `Updates.xml` metadata step before any compiler ran.
+
+The public Qt Bridge packages `0.4.0.120-beta`, `0.5.0` and `0.5.1` all bundle
+Qt 6.12.0. Pinning to one of those releases would not produce a different Qt
+version, and substituting an unrelated Qt runtime would violate the Bridge's
+binary-version requirement. The safe next action is for the Qt archive
+metadata/package availability to be corrected upstream; then rerun the
+Windows workflow.
 
 ## Edits
 
@@ -143,8 +153,9 @@ with:
 ## Verification status
 
 - Build log diagnosis: confirmed from the failed run steps and error output.
-- Windows PowerShell/Qt build: not runnable in this Linux environment; the
-  new Windows workflow must complete to verify the fix end-to-end.
+- Windows PowerShell/Qt build: the GitHub-hosted workflow ran, including the
+  three bounded retries, but both packaging paths remain blocked by missing
+  upstream Qt 6.12.0 metadata. No Windows compiler step was reached.
 - Seamstress tests compiled with the installed SDK, but the available default
   runtime was .NET 11 rather than .NET 8. With major-version roll-forward,
   265/266 tests passed; the remaining existing-source test
