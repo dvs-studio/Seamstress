@@ -30,9 +30,9 @@ jobs:
           path: dist/Seamstress-*-win-x64.zip
           if-no-files-found: error
 
-  # Cross-compiled for Windows on ARM with Qt's ARM64 build for MSVC and Visual Studio's ARM64 compiler.
+  # Build on a native Windows ARM64 runner so CMake, MSVC, Qt and the app all use ARM64 binaries.
   windows-arm64:
-    runs-on: windows-latest
+    runs-on: windows-11-vs2026-arm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -42,7 +42,7 @@ jobs:
             9.0.x
       - name: Package for ARM64
         shell: pwsh
-        run: ./build.ps1 package -Arch arm64 -InstallQt
+        run: ./build.ps1 package -InstallQt
       - uses: actions/upload-artifact@v4
         with:
           name: Seamstress-windows-arm64
