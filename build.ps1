@@ -331,6 +331,8 @@ function Show-DeployError {
     & (Join-Path $package.FullName 'tools\qt\bin\windeployqt.exe') --qmldir (Resolve-Path 'src\Seamstress.App').Path `
         --no-translations --release --no-compiler-runtime $exe
     Write-Host "    windeployqt exited with $LASTEXITCODE"
+}
+
 # The Visual C++ runtime the native launcher links against. The bridge deploys Qt with --no-compiler-runtime
 # (Qt.Bridge.targets), so nothing else puts these next to the executable, and on a PC without the VC++ Redistributable
 # Windows stops with "The code execution cannot proceed because MSVCP140.dll was not found" -- no .NET runtime helps.
@@ -338,11 +340,17 @@ function Show-DeployError {
 # (vccorlib140.dll is left out: it is only for C++/CX).
 $CrtDlls = @('concrt140.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll',
     'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
-}
+
 # The version of the C++ standard library in a folder, or 0 when it holds none.
+# Windows system DLL FileVersion strings can append build metadata after the numeric version.
 function Get-CrtVersion($dir) {
     $file = Join-Path $dir 'msvcp140.dll'
-    if (Test-Path $file) { return [version]([Diagnostics.FileVersionInfo]::GetVersionInfo($file).FileVersion) }
+    if (Test-Path $file) {
+        $fileVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($file).FileVersion
+        if ($fileVersion -match '^\s*(\d+(?:\.\d+){1,3})(?:\s|$)') {
+            return [version]$Matches[1]
+        }
+    }
     return [version]'0.0'
 }
 
