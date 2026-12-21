@@ -18,10 +18,9 @@ jobs:
           dotnet-version: |
             8.0.x
             9.0.x
-      - name: Build and test
-        shell: pwsh
-        run: ./build.ps1 -InstallQt test
-      - name: Package
+      # This workflow produces the distributable binary. Tests run in the separate Build workflow;
+      # they must not prevent a successfully compiled Windows package from being assembled and uploaded.
+      - name: Build and package
         shell: pwsh
         run: ./build.ps1 -InstallQt package
       - uses: actions/upload-artifact@v4
