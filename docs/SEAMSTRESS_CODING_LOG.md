@@ -165,3 +165,18 @@ with:
   the target .NET 8 runtime remains unverified.
 - Source/API documentation was checked against the current project structure,
   project-file serializer and code entry points.
+
+## Windows Qt metadata failure — root cause and repair
+
+The Windows Qt setup failure was traced to an upstream aqtinstall compatibility defect, not to an unavailable Qt release or an application compiler error. Qt changed its Windows desktop repository layout in Qt 6.11: architecture-specific Updates.xml files now live under folders such as qt6_6120_msvc2022_64 and qt6_6120_msvc2022_arm64_cross_compiled. The PyPI aqtinstall 3.3.0 used by the build script still requested the obsolete qt6_6120/qt6_6120/Updates.xml path.
+
+The exact upstream correction is [aqtinstall PR #1000](https://github.com/miurahr/aqtinstall/pull/1000), merged as 8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b. The PR fixes the Qt 6.11+ folder layout and Windows architecture extension handling. The Windows build script now installs this immutable upstream revision into its private .tools/venv and uses it for Qt downloads. This deliberately bypasses uvx and pipx package resolution, which had silently selected the incompatible PyPI 3.3.0 release. A revision marker avoids reinstalling it on subsequent invocations.
+
+The change preserves the existing bridge/Qt version matching: Qt is still discovered from the installed Qt Bridge package, and the same discovered version is used for x64 host Qt and ARM64 cross-compiled Qt. It does not substitute a different Qt binary version. The three-attempt download retry remains as protection against transient network failures, but it is no longer being used to retry a known-bad metadata path.
+
+### Verification status
+
+- Root cause: confirmed against the Windows Actions logs and merged upstream aqtinstall PR #1000.
+- Build-script repair: committed to main in this change.
+- Windows x64 and ARM64 Qt resolution, native compilation, deployment and packaging: pending a fresh Windows Actions run. No successful Windows compiler/package result is claimed until that run completes.
+- Linux x64 and Linux ARM64: the latest recorded run passed; this Windows-only downloader change does not alter the Linux build path.
