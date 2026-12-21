@@ -206,37 +206,27 @@ function Read-BridgeQtVersion($packageDirectory) {
 }
 
 function Get-BridgeQtVersion {
-    $package = Find-BridgePackage
-    if ($package) {
-        $version = Read-BridgeQtVersion $package.FullName
-        if ($version) { return $version }
-    }
-
-    # The win-arm64 Bridge package in the 0.4.x beta line intentionally ships no Qt payload. Its
-    # matching win-x64 package contains the Qt runtime that defines the Bridge's required Qt version.
-    # Restore that exact companion package only as a version source; none of its binaries are used to
-    # compile, link, or deploy the ARM64 application.
     if ($Arch -eq 'arm64') {
-        $root = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget\packages' }
-        $assetsPath = 'src\Seamstress.App\obj\project.assets.json'
-        if (-not (Test-Path $assetsPath)) {
-            & dotnet restore 'src\Seamstress.App\Seamstress.App.csproj' --nologo -v:quiet | Out-Null
-            if ($LASTEXITCODE -ne 0) { return $null }
-        }
+        # The win-arm64 Bridge package in the 0.4.x beta line intentionally ships no Qt payload.
+        # Read its exact resolved NuGet version, then restore the matching win-x64 package into an
+        # isolated cache solely to read the bundled Qt DLL's version. No x64 binaries enter the ARM64 build.
+        & dotnet restore 'src\Seamstress.App\Seamstress.App.csproj' --nologo -v:quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { return $null }
 
-        $bridgeVersion = $null
-        if (Test-Path $assetsPath) {
-            $assets = Get-Content $assetsPath -Raw | ConvertFrom-Json
-            $entry = $assets.libraries.PSObject.Properties.Name |
-                Where-Object { $_ -match '^qtgroup\.qt\.bridge\.csharp\.win-arm64/' } |
-                Select-Object -First 1
-            if ($entry) { $bridgeVersion = ($entry -split '/', 2)[1] }
-        }
+        $assetsPath = 'src\Seamstress.App\obj\project.assets.json'
+        if (-not (Test-Path $assetsPath)) { return $null }
+        $assets = Get-Content $assetsPath -Raw | ConvertFrom-Json
+        $entry = $assets.libraries.PSObject.Properties |
+            Where-Object { $_.Name -match '^qtgroup\.qt\.bridge\.csharp\.win-arm64/' } |
+            Select-Object -First 1
+        if (-not $entry) { return $null }
+        $bridgeVersion = ($entry.Name -split '/', 2)[1]
         if (-not $bridgeVersion) { return $null }
 
-        $x64Package = Join-Path $root "qtgroup.qt.bridge.csharp.win-x64\$bridgeVersion"
+        $helperRoot = Join-Path $tools 'bridge-qt-version'
+        $helperPackages = Join-Path $helperRoot 'packages'
+        $x64Package = Join-Path $helperPackages "qtgroup.qt.bridge.csharp.win-x64\$bridgeVersion"
         if (-not (Test-Path (Join-Path $x64Package 'tools\qt\bin\Qt6Core.dll'))) {
-            $helperRoot = Join-Path $tools 'bridge-qt-version'
             New-Item $helperRoot -ItemType Directory -Force | Out-Null
             $helperProject = Join-Path $helperRoot 'BridgeQtVersion.csproj'
             $helperContent = @"
@@ -250,20 +240,22 @@ function Get-BridgeQtVersion {
 </Project>
 "@
             Set-Content -Path $helperProject -Value $helperContent -Encoding UTF8
-            & dotnet restore $helperProject --nologo -v:quiet
+            & dotnet restore $helperProject --packages $helperPackages --nologo -v:quiet
             if ($LASTEXITCODE -ne 0) { return $null }
         }
-
         if (Test-Path (Join-Path $x64Package 'tools\qt\bin\Qt6Core.dll')) {
             return Read-BridgeQtVersion $x64Package
         }
         return $null
     }
 
-    # Restore the target platform package before reporting that its Qt version is unknown.
-    & dotnet restore 'src\Seamstress.App\Seamstress.App.csproj' --nologo -v:quiet | Out-Null
-    if ($LASTEXITCODE -ne 0) { return $null }
     $package = Find-BridgePackage
+    if (-not $package) {
+        # The package only reaches the NuGet cache with the restore, and -InstallQt runs before the build.
+        & dotnet restore 'src\Seamstress.App\Seamstress.App.csproj' --nologo -v:quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { return $null }
+        $package = Find-BridgePackage
+    }
     if (-not $package) { return $null }
     return Read-BridgeQtVersion $package.FullName
 }
