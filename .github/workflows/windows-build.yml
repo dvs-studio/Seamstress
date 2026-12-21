@@ -11,6 +11,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -32,6 +33,7 @@ jobs:
   # Build on a native Windows ARM64 runner so CMake, MSVC, Qt and the app all use ARM64 binaries.
   windows-arm64:
     runs-on: windows-11-vs2026-arm
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
