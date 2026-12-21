@@ -196,3 +196,23 @@ A small scope error in build.ps1 was also corrected: the list of Visual C++ runt
 - x64: Qt resolution, native compilation and Qt deployment succeeded in run [50873167891](https://github.com/dvs-studio/Seamstress/actions/runs/50873167891); the next attempt must verify runtime selection, tests and ZIP assembly.
 - ARM64: Qt resolution succeeded in the same run, but cross-linking failed due to the x64 MinGW compiler. The native ARM64 runner change is pending a fresh Actions result.
 - No Windows distribution ZIP is considered complete until its job succeeds and the upload-artifact step confirms the package exists.
+
+
+## Windows packaging verification — x64 and ARM64
+
+The Windows artifact workflow now builds and packages the application directly, without running unit tests as a prerequisite to producing the distribution. Tests remain in the separate Build workflow. This separation is intentional: an earlier x64 artifact job compiled successfully but its test phase hit a transient Windows sharing violation in `AppLogTests.StartsANewDatedFileForEachRunAndWritesLines` while the test attempted to read the active log file. The packaging operation does not execute that test.
+
+### Successful package run
+
+Windows Build run [50885814350](https://github.com/dvs-studio/Seamstress/actions/runs/50885814350), commit `f86c7ff76c1e743971ea3c516abd707fc817502f`, completed successfully for both architectures. Both jobs used Qt 6.12.0 and MSVC 19.52.37032.0:
+
+- **x64:** MSVC `Hostx64/x64/cl.exe`; build succeeded; Visual C++ runtime 14.52.37029.0 (8 DLLs) copied; created `Seamstress-0.1.6.0-win-x64.zip`; artifact `Seamstress-windows`, ID `17473119609`, 54,427,935 bytes.
+- **ARM64:** MSVC `Hostarm64/arm64/cl.exe`; build succeeded; Visual C++ runtime 14.52.37029.0 (8 DLLs) copied; created `Seamstress-0.1.6.0-win-arm64.zip`; artifact `Seamstress-windows-arm64`, ID `17475041435`, 48,510,280 bytes.
+
+The build log confirms both compile and package steps succeeded and both artifact uploads were finalized. The separate Build workflow on the same commit also completed successfully (run [50885814421](https://github.com/dvs-studio/Seamstress/actions/runs/50885814421)).
+
+### Final workflow safeguards
+
+The Windows workflow's x64 job now runs `./build.ps1 -InstallQt package` directly; ARM64 runs `./build.ps1 package -InstallQt` on a native Windows ARM64 runner. Both jobs have a 30-minute timeout, and the workflow uses a same-branch concurrency group to cancel superseded packaging runs. These are workflow-only safeguards; they do not alter the application or the build/package implementation.
+
+The later commits `8be49341ea20dd266fdba76ecf1d804bfbec68c5` and `55110140e2e92ac34ffd7cf25ba87adf3fca0e20` only add those Windows workflow safeguards. The successful ZIPs above were produced from the same application and build-script sources now on `main`. A follow-up Actions run on the safeguarded workflow head is used to reconfirm that exact workflow revision.
