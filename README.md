@@ -7,6 +7,9 @@ them on an avatar. Written in C#, with a Qt Quick interface through
 **[User guide](docs/USER_GUIDE.md)** — a walk-through with screenshots, including notes for people coming from
 Marvelous Designer.
 
+Developer references: [project overview](docs/PROJECT_OVERVIEW.md),
+[API overview](docs/API.md), and the [build-fix log](docs/SEAMSTRESS_CODING_LOG.md).
+
 ## What it does
 
 - **2D pattern view** – draw pieces (polygon, rectangle, ellipse), move them, edit points, curve edges, and

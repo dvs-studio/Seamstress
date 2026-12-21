@@ -1,0 +1,156 @@
+# Seamstress build-fix coding log
+
+Date: 2026-12-21
+
+## Diagnosis
+
+The latest main-branch run (GitHub Actions run
+[50714664261](https://github.com/dvs-studio/Seamstress/actions/runs/50714664261),
+commit `9162e981fb114f03ac66a3acb858b6a80077f003`) did not fail while compiling
+C# or native code. Both Windows jobs stopped in Qt setup:
+
+- `windows` failed in **Build and test** because `aqtinstall` could not locate
+  the Qt 6.12.0 `Updates.xml` metadata.
+- `windows-arm64` failed in **Package for ARM64** because the script requested
+  hard-coded Qt 6.11.3 and `aqtinstall` could not locate its `Updates.xml`.
+
+The Linux and Linux ARM64 jobs succeeded. A previous Windows run
+([50218523512](https://github.com/dvs-studio/Seamstress/actions/runs/50218523512))
+also stopped on the Qt 6.11.3 metadata lookup. This is a dependency-discovery /
+download failure, not evidence of a source compile error. Windows execution
+was not available in this environment, so a green Windows rerun is still
+needed to verify the external Qt repository and packaging.
+
+## Edits
+
+### `build.ps1:122-145` — retry transient Qt metadata/download failures
+
+**Before**
+
+```powershell
+function Invoke-Aqt([string[]]$arguments) {
+    if (Get-Command uvx -ErrorAction SilentlyContinue) { & uvx --from aqtinstall aqt @arguments }
+    elseif (Get-Command pipx -ErrorAction SilentlyContinue) { & pipx run --spec aqtinstall aqt @arguments }
+    else {
+        $venvAqt = Join-Path $tools 'venv\Scripts\aqt.exe'
+        if (-not (Test-Path $venvAqt)) {
+            $python = Get-Command py, python -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $python) { Fail 'Python, pipx or uv is needed to download Qt; or install Qt yourself and pass -Qt <dir>.' }
+            & $python.Source -m venv (Join-Path $tools 'venv')
+            & (Join-Path $tools 'venv\Scripts\pip.exe') install --quiet aqtinstall
+        }
+        & $venvAqt @arguments
+    }
+    if ($LASTEXITCODE -ne 0) { Fail 'downloading Qt failed' }
+}
+```
+
+**After**
+
+```powershell
+function Invoke-Aqt([string[]]$arguments) {
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        if (Get-Command uvx -ErrorAction SilentlyContinue) { & uvx --from aqtinstall aqt @arguments }
+        elseif (Get-Command pipx -ErrorAction SilentlyContinue) { & pipx run --spec aqtinstall aqt @arguments }
+        else {
+            $venvAqt = Join-Path $tools 'venv\Scripts\aqt.exe'
+            if (-not (Test-Path $venvAqt)) {
+                $python = Get-Command py, python -ErrorAction SilentlyContinue | Select-Object -First 1
+                if (-not $python) { Fail 'Python, pipx or uv is needed to download Qt; or install Qt yourself and pass -Qt <dir>.' }
+                & $python.Source -m venv (Join-Path $tools 'venv')
+                & (Join-Path $tools 'venv\Scripts\pip.exe') install --quiet aqtinstall
+            }
+            & $venvAqt @arguments
+        }
+        if ($LASTEXITCODE -eq 0) { return }
+        if ($attempt -lt 3) {
+            $delay = 5 * $attempt
+            Say "Qt download attempt $attempt failed; retrying in $delay seconds"
+            Start-Sleep -Seconds $delay
+        }
+    }
+    Fail 'downloading Qt failed after 3 attempts'
+}
+```
+
+Only the process exit code controls retries; after three failures the build
+still exits unsuccessfully and retains `aqtinstall`'s diagnostic output.
+
+### `build.ps1:241-262` — align Windows ARM Qt with the bridge package
+
+**Before**
+
+```powershell
+$QtVersion = '6.11.3'
+if (-not $Qt -and $InstallQt) {
+    if ($cross) {
+        if (-not (Test-QtPrefix (Join-Path $HOME "Qt\$QtVersion\msvc2022_64"))) { Install-Qt 'windows' 'win64_msvc2022_64' $QtVersion }
+        Install-Qt 'windows' 'win64_msvc2022_arm64_cross_compiled' $QtVersion
+    }
+    else { Install-Qt 'windows_arm64' 'win64_msvc2022_arm64' $QtVersion }
+    $script:Qt = Join-Path $HOME "Qt\$QtVersion\msvc2022_arm64"
+}
+```
+
+**After**
+
+```powershell
+if (-not $Qt -and $InstallQt) {
+    $version = Get-BridgeQtVersion
+    if (-not $version) {
+        Fail 'Cannot tell which Qt version the bridge package uses; install Qt yourself and pass -Qt <dir>.'
+    }
+    if ($cross) {
+        if (-not (Test-QtPrefix (Join-Path $HOME "Qt\$version\msvc2022_64"))) { Install-Qt 'windows' 'win64_msvc2022_64' $version }
+        Install-Qt 'windows' 'win64_msvc2022_arm64_cross_compiled' $version
+    }
+    else { Install-Qt 'windows_arm64' 'win64_msvc2022_arm64' $version }
+    $script:Qt = Join-Path $HOME "Qt\$version\msvc2022_arm64"
+}
+```
+
+The native ARM64 branch uses the same discovered version. This removes the
+stale 6.11.3 pin and keeps both cross-compiled Qt and host Qt aligned with the
+restored Qt Bridge runtime.
+
+### `.github/workflows/build.yml` and `.github/workflows/windows-build.yml`
+
+The `windows` and `windows-arm64` jobs were removed from
+`.github/workflows/build.yml` and moved without changing their build commands
+to `.github/workflows/windows-build.yml`. The new workflow is scoped to this
+repository and has the same push, pull-request and manual triggers. Linux jobs
+remain in `build.yml`; the new Windows workflow starts at line 1 and defines
+the x64 and ARM64 jobs. Both Windows jobs install .NET 8 and 9: .NET 9 is
+needed for the solution format, while the tests target .NET 8 and need its
+runtime when executed.
+
+The setup step changed from:
+
+```yaml
+with:
+  dotnet-version: 9.0.x
+```
+
+to:
+
+```yaml
+with:
+  dotnet-version: |
+    8.0.x
+    9.0.x
+```
+
+## Verification status
+
+- Build log diagnosis: confirmed from the failed run steps and error output.
+- Windows PowerShell/Qt build: not runnable in this Linux environment; the
+  new Windows workflow must complete to verify the fix end-to-end.
+- Seamstress tests compiled with the installed SDK, but the available default
+  runtime was .NET 11 rather than .NET 8. With major-version roll-forward,
+  265/266 tests passed; the remaining existing-source test
+  `InternalLineSimulationTests.SewingAnInternalLineClosesItsStitches` reported
+  a 0.85 cm seam gap against its 0.5 mm limit. This simulation failure is
+  separate from the Qt setup failure and was not changed here. A clean run on
+  the target .NET 8 runtime remains unverified.
+- Source/API documentation was checked against the current project structure,
+  project-file serializer and code entry points.

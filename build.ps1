@@ -83,7 +83,6 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-$QtVersion = '6.11.3'
 $QtModules = @('qtquick3d', 'qtshadertools', 'qtquicktimeline')
 
 function Say($text) { Write-Host "==> $text" -ForegroundColor Cyan }
@@ -121,19 +120,28 @@ function Test-QtPrefix($dir) { return $dir -and (Test-Path (Join-Path $dir 'lib\
 function Test-CrossQt($dir) { return Test-Path (Join-Path $dir 'bin\target_qt.conf') }
 
 function Invoke-Aqt([string[]]$arguments) {
-    if (Get-Command uvx -ErrorAction SilentlyContinue) { & uvx --from aqtinstall aqt @arguments }
-    elseif (Get-Command pipx -ErrorAction SilentlyContinue) { & pipx run --spec aqtinstall aqt @arguments }
-    else {
-        $venvAqt = Join-Path $tools 'venv\Scripts\aqt.exe'
-        if (-not (Test-Path $venvAqt)) {
-            $python = Get-Command py, python -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $python) { Fail 'Python, pipx or uv is needed to download Qt; or install Qt yourself and pass -Qt <dir>.' }
-            & $python.Source -m venv (Join-Path $tools 'venv')
-            & (Join-Path $tools 'venv\Scripts\pip.exe') install --quiet aqtinstall
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        if (Get-Command uvx -ErrorAction SilentlyContinue) { & uvx --from aqtinstall aqt @arguments }
+        elseif (Get-Command pipx -ErrorAction SilentlyContinue) { & pipx run --spec aqtinstall aqt @arguments }
+        else {
+            $venvAqt = Join-Path $tools 'venv\Scripts\aqt.exe'
+            if (-not (Test-Path $venvAqt)) {
+                $python = Get-Command py, python -ErrorAction SilentlyContinue | Select-Object -First 1
+                if (-not $python) { Fail 'Python, pipx or uv is needed to download Qt; or install Qt yourself and pass -Qt <dir>.' }
+                & $python.Source -m venv (Join-Path $tools 'venv')
+                & (Join-Path $tools 'venv\Scripts\pip.exe') install --quiet aqtinstall
+            }
+            & $venvAqt @arguments
         }
-        & $venvAqt @arguments
+
+        if ($LASTEXITCODE -eq 0) { return }
+        if ($attempt -lt 3) {
+            $delay = 5 * $attempt
+            Say "Qt download attempt $attempt failed; retrying in $delay seconds"
+            Start-Sleep -Seconds $delay
+        }
     }
-    if ($LASTEXITCODE -ne 0) { Fail 'downloading Qt failed' }
+    Fail 'downloading Qt failed after 3 attempts'
 }
 
 function Install-Qt($aqtHost, $aqtArch, $version) {
@@ -237,17 +245,21 @@ function Resolve-ArmQt {
     else {
         $script:Qt = Find-Qt 'msvc2022_arm64' { param($d) (Test-CrossQt $d) -eq $cross }
         if (-not $Qt -and $InstallQt) {
+            $version = Get-BridgeQtVersion
+            if (-not $version) {
+                Fail 'Cannot tell which Qt version the bridge package uses; install Qt yourself and pass -Qt <dir>.'
+            }
             if ($cross) {
                 # The x64 Qt first, with the same modules: the cross-compiled Qt runs its tools.
-                if (-not (Test-QtPrefix (Join-Path $HOME "Qt\$QtVersion\msvc2022_64"))) { Install-Qt 'windows' 'win64_msvc2022_64' $QtVersion }
-                Install-Qt 'windows' 'win64_msvc2022_arm64_cross_compiled' $QtVersion
+                if (-not (Test-QtPrefix (Join-Path $HOME "Qt\$version\msvc2022_64"))) { Install-Qt 'windows' 'win64_msvc2022_64' $version }
+                Install-Qt 'windows' 'win64_msvc2022_arm64_cross_compiled' $version
             }
-            else { Install-Qt 'windows_arm64' 'win64_msvc2022_arm64' $QtVersion }
-            $script:Qt = Join-Path $HOME "Qt\$QtVersion\msvc2022_arm64"
+            else { Install-Qt 'windows_arm64' 'win64_msvc2022_arm64' $version }
+            $script:Qt = Join-Path $HOME "Qt\$version\msvc2022_arm64"
         }
         if (-not (Test-QtPrefix $Qt)) {
             $kind = if ($cross) { 'the "MSVC 2022 ARM64 (cross-compiled)" Qt' } else { 'Qt for MSVC 2022 ARM64' }
-            Fail "The bridge does not bring Qt for ARM64 and $kind was not found. Run with -InstallQt to download Qt $QtVersion into ~\Qt, or pass -Qt <prefix>."
+            Fail "The bridge does not bring Qt for ARM64 and $kind was not found. Run with -InstallQt to download the matching Qt into ~\Qt, or pass -Qt <prefix>."
         }
     }
     if (-not $cross) { return }
