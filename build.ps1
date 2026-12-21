@@ -119,21 +119,45 @@ function Test-QtPrefix($dir) { return $dir -and (Test-Path (Join-Path $dir 'lib\
 # A Qt cross-compiled for ARM64 has a target_qt.conf next to its x64 tools' settings; a native ARM64 Qt has not.
 function Test-CrossQt($dir) { return Test-Path (Join-Path $dir 'bin\target_qt.conf') }
 
-function Invoke-Aqt([string[]]$arguments) {
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
-        if (Get-Command uvx -ErrorAction SilentlyContinue) { & uvx --from aqtinstall aqt @arguments }
-        elseif (Get-Command pipx -ErrorAction SilentlyContinue) { & pipx run --spec aqtinstall aqt @arguments }
-        else {
-            $venvAqt = Join-Path $tools 'venv\Scripts\aqt.exe'
-            if (-not (Test-Path $venvAqt)) {
-                $python = Get-Command py, python -ErrorAction SilentlyContinue | Select-Object -First 1
-                if (-not $python) { Fail 'Python, pipx or uv is needed to download Qt; or install Qt yourself and pass -Qt <dir>.' }
-                & $python.Source -m venv (Join-Path $tools 'venv')
-                & (Join-Path $tools 'venv\Scripts\pip.exe') install --quiet aqtinstall
-            }
-            & $venvAqt @arguments
-        }
+# aqtinstall 3.3.0 uses the pre-6.11 Qt repository layout and requests a nonexistent Updates.xml
+# path for Qt 6.11+. The upstream fix was merged in aqtinstall PR #1000; pin that merged revision until
+# a released PyPI version containing it is available. This is required for both Qt 6.12 x64 and ARM64.
+$AqtInstallRevision = '8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b'
 
+function Initialize-Aqt {
+    $venv = Join-Path $tools 'venv'
+    $venvAqt = Join-Path $venv 'Scripts\aqt.exe'
+    $venvPip = Join-Path $venv 'Scripts\pip.exe'
+    $revisionFile = Join-Path $tools 'aqtinstall-revision.txt'
+    $installedRevision = if (Test-Path $revisionFile) { (Get-Content $revisionFile -Raw).Trim() } else { '' }
+
+    if ((Test-Path $venvAqt) -and $installedRevision -eq $AqtInstallRevision) { return $venvAqt }
+
+    $python = Get-Command py, python -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $python) {
+        Fail 'Python is needed to install the Qt downloader; or install matching Qt yourself and pass -Qt <dir>.'
+    }
+
+    New-Item $tools -ItemType Directory -Force | Out-Null
+    if (-not (Test-Path $venvPip)) {
+        & $python.Source -m venv $venv
+        if ($LASTEXITCODE -ne 0) { Fail 'could not create the private Python environment for aqtinstall' }
+    }
+
+    $source = "git+https://github.com/miurahr/aqtinstall.git@$AqtInstallRevision"
+    Say "Installing the Qt 6.11+ compatible aqtinstall revision $AqtInstallRevision"
+    & $venvPip install --disable-pip-version-check --quiet --upgrade --force-reinstall $source
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $venvAqt)) {
+        Fail 'could not install the Qt 6.11+ compatible aqtinstall; install Qt yourself and pass -Qt <dir>.'
+    }
+    Set-Content -Path $revisionFile -Value $AqtInstallRevision -NoNewline
+    return $venvAqt
+}
+
+function Invoke-Aqt([string[]]$arguments) {
+    $aqt = Initialize-Aqt
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        & $aqt @arguments
         if ($LASTEXITCODE -eq 0) { return }
         if ($attempt -lt 3) {
             $delay = 5 * $attempt
