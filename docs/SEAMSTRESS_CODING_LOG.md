@@ -180,3 +180,19 @@ The change preserves the existing bridge/Qt version matching: Qt is still discov
 - Build-script repair: committed to main in this change.
 - Windows x64 and ARM64 Qt resolution, native compilation, deployment and packaging: pending a fresh Windows Actions run. No successful Windows compiler/package result is claimed until that run completes.
 - Linux x64 and Linux ARM64: the latest recorded run passed; this Windows-only downloader change does not alter the Linux build path.
+
+
+## Windows build-operation follow-up — CRT packaging and native ARM64 runner
+
+The next Windows Actions run reached the compiler and exposed two failures after Qt installation:
+
+- x64 native compilation and Qt deployment succeeded, but Get-CrtVersion attempted to cast the Windows msvcp140.dll FileVersion string `14.29.30157.0 built by: cloudtest` directly to System.Version. The parser now extracts the numeric version prefix before conversion.
+- ARM64's x64-hosted cross-build selected C:/mingw64/bin/c++.exe while linking ARM64 MSVC Qt import libraries, producing an architecture mismatch. The Actions ARM64 job now runs on GitHub's native `windows-11-vs2026-arm` runner and invokes the ordinary native ARM64 package operation. This avoids mixing an x64 compiler with ARM64 libraries and lets CMake/MSVC/Qt all target the runner's native architecture.
+
+A small scope error in build.ps1 was also corrected: the list of Visual C++ runtime DLLs was inside the diagnostic deployment function. It is now script-scoped so Add-CrtRuntime can actually copy the runtime DLLs into each distribution.
+
+### Verification status
+
+- x64: Qt resolution, native compilation and Qt deployment succeeded in run [50873167891](https://github.com/dvs-studio/Seamstress/actions/runs/50873167891); the next attempt must verify runtime selection, tests and ZIP assembly.
+- ARM64: Qt resolution succeeded in the same run, but cross-linking failed due to the x64 MinGW compiler. The native ARM64 runner change is pending a fresh Actions result.
+- No Windows distribution ZIP is considered complete until its job succeeds and the upload-artifact step confirms the package exists.
